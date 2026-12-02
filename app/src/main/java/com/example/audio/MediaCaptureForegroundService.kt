@@ -49,12 +49,21 @@ class MediaCaptureForegroundService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMic) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
-            startForeground(NOTIFICATION_ID, notification, type)
+            try {
+                startForeground(NOTIFICATION_ID, notification, type)
+            } catch (_: SecurityException) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }

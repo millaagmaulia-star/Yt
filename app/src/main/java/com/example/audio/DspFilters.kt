@@ -6,7 +6,6 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -14,7 +13,7 @@ import kotlin.math.tanh
 
 /**
  * Direct Form II Transposed Biquad IIR Filter.
- * Zero-allocation during processSample() for glitch-free real-time studio audio.
+ * Zero-allocation during process() with NaN/Inf self-healing for glitch-free real-time studio audio.
  */
 class BiquadFilter(private val sampleRate: Float = 48000f) {
     private var b0 = 1f
@@ -40,6 +39,19 @@ class BiquadFilter(private val sampleRate: Float = 48000f) {
         b0 = ((1f + cosW0) * 0.5f) / a0
         b1 = -(1f + cosW0) / a0
         b2 = ((1f + cosW0) * 0.5f) / a0
+        a1 = (-2f * cosW0) / a0
+        a2 = (1f - alpha) / a0
+    }
+
+    fun setLowPass(freq: Float, q: Float = 0.707f) {
+        val w0 = (2.0 * PI * freq.coerceIn(40f, sampleRate * 0.45f) / sampleRate).toFloat()
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2f * q)
+        val a0 = 1f + alpha
+
+        b0 = ((1f - cosW0) * 0.5f) / a0
+        b1 = (1f - cosW0) / a0
+        b2 = ((1f - cosW0) * 0.5f) / a0
         a1 = (-2f * cosW0) / a0
         a2 = (1f - alpha) / a0
     }
@@ -163,12 +175,30 @@ class ThreeBandEq(private val sampleRate: Float = 48000f) {
     }
 }
 
+/**
+ * Broadcast-grade vocal clarity chain:
+ * - Permanent 30Hz subsonic DC blocker (prevents low-end headroom waste)
+ * - Gentle 250Hz (-2.0dB) mud cleanup
+ * - Subtle 3.4kHz (+1.8dB) vocal presence clarity so center vocals cut cleanly through music
+ */
+class VocalClaritySculpt(sampleRate: Float = 48000f) {
+    private val dcBlocker = BiquadFilter(sampleRate).apply { setHighPass(30f, 0.707f) }
+    private val mudCut = BiquadFilter(sampleRate).apply { setPeaking(250f, -2.0f, 1.3f) }
+    private val presenceBoost = BiquadFilter(sampleRate).apply { setPeaking(3400f, 1.8f, 1.0f) }
+
+    fun process(sample: Float): Float {
+        return presenceBoost.process(mudCut.process(dcBlocker.process(sample)))
+    }
+}
+
 class NoiseGate(sampleRate: Float = 48000f) {
-    private val thresholdLinear = 0.0045f // ~ -47 dBFS
+    private val openThreshold = 0.0048f  // ~ -46.4 dBFS
+    private val closeThreshold = 0.0030f // ~ -50.5 dBFS hysteresis prevents chatter
     private val attackCoeff = exp(-1f / (0.002f * sampleRate))
-    private val releaseCoeff = exp(-1f / (0.085f * sampleRate))
+    private val releaseCoeff = exp(-1f / (0.110f * sampleRate))
     private var envelope = 0f
     private var gateGain = 0f
+    private var isOpen = false
 
     fun process(sample: Float, enabled: Boolean): Float {
         if (!enabled) return sample
@@ -178,8 +208,13 @@ class NoiseGate(sampleRate: Float = 48000f) {
         } else {
             releaseCoeff * envelope + (1f - releaseCoeff) * level
         }
-        val targetGain = if (envelope >= thresholdLinear) 1f else 0.03f
-        val smooth = if (targetGain > gateGain) 0.05f else 0.0015f
+        if (isOpen) {
+            if (envelope < closeThreshold) isOpen = false
+        } else {
+            if (envelope >= openThreshold) isOpen = true
+        }
+        val targetGain = if (isOpen) 1f else 0.015f
+        val smooth = if (targetGain > gateGain) 0.06f else 0.0012f
         gateGain += (targetGain - gateGain) * smooth
         return sample * gateGain
     }
@@ -201,7 +236,7 @@ class DynamicDeEsser(sampleRate: Float = 48000f) {
         } else {
             releaseCoeff * envelope + (1f - releaseCoeff) * sibilance
         }
-        val threshold = 0.055f - amount * 0.035f
+        val threshold = 0.052f - amount * 0.032f
         val excess = max(0f, envelope - threshold)
         val targetCutDb = -(excess * 140f * amount).coerceIn(0f, 11f)
         if (abs(targetCutDb - currentCutDb) > 0.25f) {
@@ -256,13 +291,18 @@ class StudioCompressor(
         return sample * gainLinear
     }
 
-    fun computeStereoGain(sampleL: Float, sampleR: Float, amount: Float): Float {
-        if (amount <= 0.02f) {
+    fun computeStereoGain(
+        sampleL: Float,
+        sampleR: Float,
+        amount: Float,
+        thresholdOverrideDb: Float? = null
+    ): Float {
+        if (thresholdOverrideDb == null && amount <= 0.02f) {
             lastGainReductionNorm = 0f
             isCompressing = false
             return 1f
         }
-        val thresholdDb = -8f - amount * 24f
+        val thresholdDb = thresholdOverrideDb ?: (-8f - amount * 24f)
         val peak = max(max(abs(sampleL), abs(sampleR)), 1e-6f)
         val inputDb = 20f * (ln(peak) / ln(10f))
         envDb = if (inputDb > envDb) {
@@ -278,7 +318,7 @@ class StudioCompressor(
         }
         isCompressing = gainReductionDb > 0.4f
         lastGainReductionNorm = (gainReductionDb / 14f).coerceIn(0f, 1f)
-        val makeupDb = amount * 3.5f
+        val makeupDb = if (thresholdOverrideDb == null) amount * 3.5f else 0f
         return 10f.pow((-gainReductionDb + makeupDb) / 20f)
     }
 }
@@ -286,100 +326,175 @@ class StudioCompressor(
 class AnalogTubeWarmth(sampleRate: Float = 48000f) {
     private val airBandL = BiquadFilter(sampleRate).apply { setHighShelf(11000f, 2.5f) }
     private val airBandR = BiquadFilter(sampleRate).apply { setHighShelf(11000f, 2.5f) }
+    private val dcFixL = BiquadFilter(sampleRate).apply { setHighPass(22f, 0.707f) }
+    private val dcFixR = BiquadFilter(sampleRate).apply { setHighPass(22f, 0.707f) }
 
     fun processLeft(sample: Float, enabled: Boolean): Float {
         if (!enabled) return sample
-        // Gentle analog tube harmonic soft-clipping + even-order warmth + 11kHz Air Band (+2.5dB)
-        val driven = sample * 1.18f
-        val saturated = tanh(driven + 0.035f * driven * driven) * 0.92f
-        return airBandL.process(saturated)
+        // Transparent studio soft saturation + 11kHz Air Band (+2.5dB), DC-centered
+        val driven = sample * 1.12f
+        val saturated = tanh(driven) * 0.94f
+        return dcFixL.process(airBandL.process(saturated))
     }
 
     fun processRight(sample: Float, enabled: Boolean): Float {
         if (!enabled) return sample
-        val driven = sample * 1.18f
-        val saturated = tanh(driven + 0.035f * driven * driven) * 0.92f
-        return airBandR.process(saturated)
+        val driven = sample * 1.12f
+        val saturated = tanh(driven) * 0.94f
+        return dcFixR.process(airBandR.process(saturated))
     }
 }
 
 /**
- * Zero-allocation algorithmic Studio Reverb + Stereo Echo FX processor.
+ * True-Stereo Wide Studio Reverb + Ping-Pong Echo FX Bus (zero allocations per sample).
+ *
+ * Uses dual decorrelated comb/allpass banks + pre-delay + Mid/Side stereo spreading
+ * (Mid attenuated 0.22x, Side boosted 1.50x) + Abbey-Road 280Hz High-Pass clarity filter
+ * so the reverb wraps cleanly around the Left & Right sides while keeping the dry vocal
+ * dead-center and crystal clear.
  */
 class StudioFxBus(sampleRate: Int = 48000) {
-    // 4 parallel comb buffers tuned to prime studio room lengths
-    private val combLengths = intArrayOf(
+    // 18ms stereo pre-delay separates dry center vocal from reverb bloom
+    private val preDelayLen = (0.018f * sampleRate).toInt().coerceAtLeast(1)
+    private val preDelayBuf = FloatArray(preDelayLen)
+    private var preDelayIdx = 0
+
+    // Left & Right decorrelated prime comb lengths (+19..+31 sample offset for true stereo width)
+    private val combLengthsL = intArrayOf(
         (0.0297f * sampleRate).toInt(),
         (0.0371f * sampleRate).toInt(),
         (0.0411f * sampleRate).toInt(),
         (0.0437f * sampleRate).toInt()
     )
-    private val combBuffers = Array(4) { i -> FloatArray(combLengths[i]) }
-    private val combIndices = IntArray(4)
-    private val combDamp = FloatArray(4)
-
-    // 2 series all-pass diffusers
-    private val apLengths = intArrayOf(
-        (0.005f * sampleRate).toInt(),
-        (0.0017f * sampleRate).toInt()
+    private val combLengthsR = intArrayOf(
+        (0.0297f * sampleRate).toInt() + 23,
+        (0.0371f * sampleRate).toInt() + 31,
+        (0.0411f * sampleRate).toInt() + 19,
+        (0.0437f * sampleRate).toInt() + 29
     )
-    private val apBuffers = Array(2) { i -> FloatArray(apLengths[i]) }
-    private val apIndices = IntArray(2)
 
-    // Stereo Echo Delay (~260ms L, ~340ms R)
+    private val combBufL = Array(4) { i -> FloatArray(combLengthsL[i]) }
+    private val combBufR = Array(4) { i -> FloatArray(combLengthsR[i]) }
+    private val combIdxL = IntArray(4)
+    private val combIdxR = IntArray(4)
+    private val combDampL = FloatArray(4)
+    private val combDampR = FloatArray(4)
+
+    // Stereo all-pass diffusers
+    private val apLengthsL = intArrayOf((0.0051f * sampleRate).toInt(), (0.0017f * sampleRate).toInt())
+    private val apLengthsR = intArrayOf((0.0051f * sampleRate).toInt() + 17, (0.0017f * sampleRate).toInt() + 11)
+    private val apBufL = Array(2) { i -> FloatArray(apLengthsL[i]) }
+    private val apBufR = Array(2) { i -> FloatArray(apLengthsR[i]) }
+    private val apIdxL = IntArray(2)
+    private val apIdxR = IntArray(2)
+
+    // Abbey Road Reverb Clarity: 280Hz High-Pass removes mud + 8kHz gentle air sheen
+    private val revHighPassL = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(280f, 0.707f) }
+    private val revHighPassR = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(280f, 0.707f) }
+    private val revAirL = BiquadFilter(sampleRate.toFloat()).apply { setHighShelf(7500f, 1.8f) }
+    private val revAirR = BiquadFilter(sampleRate.toFloat()).apply { setHighShelf(7500f, 1.8f) }
+
+    // Stereo Ping-Pong Echo Delay (~260ms L, ~340ms R) with band-limited clarity
     private val echoLenL = (0.26f * sampleRate).toInt()
     private val echoLenR = (0.34f * sampleRate).toInt()
     private val echoBufL = FloatArray(echoLenL)
     private val echoBufR = FloatArray(echoLenR)
     private var echoIdxL = 0
     private var echoIdxR = 0
+    private val echoHpL = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(320f, 0.707f) }
+    private val echoHpR = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(320f, 0.707f) }
+    private val echoLpL = BiquadFilter(sampleRate.toFloat()).apply { setLowPass(5500f, 0.707f) }
+    private val echoLpR = BiquadFilter(sampleRate.toFloat()).apply { setLowPass(5500f, 0.707f) }
 
-    private val highCut = BiquadFilter(sampleRate.toFloat()).apply { setLowShelf(180f, -3f) }
+    var outLeft: Float = 0f
+        private set
+    var outRight: Float = 0f
+        private set
 
-    fun process(reverbInput: Float, echoInput: Float): Pair<Float, Float> {
-        // Reverb processing
-        var reverbSum = 0f
-        val feedback = 0.78f
-        val damp = 0.28f
+    fun process(reverbInput: Float, echoInput: Float) {
+        // Pre-delay for clean vocal separation
+        val preDelayed = preDelayBuf[preDelayIdx]
+        preDelayBuf[preDelayIdx] = reverbInput
+        preDelayIdx = if (preDelayIdx + 1 >= preDelayLen) 0 else preDelayIdx + 1
+
+        // Dual stereo comb filters
+        var sumL = 0f
+        var sumR = 0f
+        val feedback = 0.76f
+        val damp = 0.22f
         for (i in 0 until 4) {
-            val buf = combBuffers[i]
-            val idx = combIndices[i]
-            val delayed = buf[idx]
-            combDamp[i] = delayed * (1f - damp) + combDamp[i] * damp
-            buf[idx] = reverbInput * 0.28f + combDamp[i] * feedback
-            combIndices[i] = if (idx + 1 >= buf.size) 0 else idx + 1
-            reverbSum += delayed
+            val bL = combBufL[i]
+            val iL = combIdxL[i]
+            val dL = bL[iL]
+            combDampL[i] = dL * (1f - damp) + combDampL[i] * damp
+            bL[iL] = preDelayed * 0.26f + combDampL[i] * feedback
+            combIdxL[i] = if (iL + 1 >= bL.size) 0 else iL + 1
+            sumL += dL
+
+            val bR = combBufR[i]
+            val iR = combIdxR[i]
+            val dR = bR[iR]
+            combDampR[i] = dR * (1f - damp) + combDampR[i] * damp
+            bR[iR] = preDelayed * 0.26f + combDampR[i] * feedback
+            combIdxR[i] = if (iR + 1 >= bR.size) 0 else iR + 1
+            sumR += dR
         }
 
-        var apOut = reverbSum * 0.45f
+        // Stereo all-pass diffusion
+        var apL = sumL * 0.42f
+        var apR = sumR * 0.42f
         for (i in 0 until 2) {
-            val buf = apBuffers[i]
-            val idx = apIndices[i]
-            val bufVal = buf[idx]
-            val out = -apOut + bufVal
-            buf[idx] = apOut + bufVal * 0.5f
-            apIndices[i] = if (idx + 1 >= buf.size) 0 else idx + 1
-            apOut = out
-        }
-        val cleanReverb = highCut.process(apOut)
+            val bL = apBufL[i]
+            val iL = apIdxL[i]
+            val vL = bL[iL]
+            val oL = -apL + vL
+            bL[iL] = apL + vL * 0.5f
+            apIdxL[i] = if (iL + 1 >= bL.size) 0 else iL + 1
+            apL = oL
 
-        // Stereo Echo Delay
-        val delayedL = echoBufL[echoIdxL]
-        val delayedR = echoBufR[echoIdxR]
-        echoBufL[echoIdxL] = echoInput + delayedR * 0.34f
-        echoBufR[echoIdxR] = echoInput * 0.7f + delayedL * 0.38f
+            val bR = apBufR[i]
+            val iR = apIdxR[i]
+            val vR = bR[iR]
+            val oR = -apR + vR
+            bR[iR] = apR + vR * 0.5f
+            apIdxR[i] = if (iR + 1 >= bR.size) 0 else iR + 1
+            apR = oR
+        }
+
+        // Clarity EQ on reverb return
+        val crispL = revAirL.process(revHighPassL.process(apL))
+        val crispR = revAirR.process(revHighPassR.process(apR))
+
+        // Mid/Side stereo widening: suppress center (Mid = 0.22x) and spread to L/R sides (Side = 1.50x)
+        val mid = (crispL + crispR) * 0.5f
+        val side = (crispL - crispR) * 0.5f
+        val wideRevL = mid * 0.22f + side * 1.50f
+        val wideRevR = mid * 0.22f - side * 1.50f
+
+        // Ping-Pong Stereo Echo (harder L/R separation so center stays open)
+        val rawDelayL = echoBufL[echoIdxL]
+        val rawDelayR = echoBufR[echoIdxR]
+        val cleanEchoIn = echoInput
+        echoBufL[echoIdxL] = cleanEchoIn + rawDelayR * 0.32f
+        echoBufR[echoIdxR] = cleanEchoIn * 0.35f + rawDelayL * 0.38f
         echoIdxL = if (echoIdxL + 1 >= echoLenL) 0 else echoIdxL + 1
         echoIdxR = if (echoIdxR + 1 >= echoLenR) 0 else echoIdxR + 1
 
-        val outL = (cleanReverb * 0.65f + delayedL * 0.55f).coerceIn(-1f, 1f)
-        val outR = (cleanReverb * 0.65f + delayedR * 0.55f).coerceIn(-1f, 1f)
-        return outL to outR
+        val crispEchoL = echoLpL.process(echoHpL.process(rawDelayL))
+        val crispEchoR = echoLpR.process(echoHpR.process(rawDelayR))
+        val echoMid = (crispEchoL + crispEchoR) * 0.5f
+        val echoSide = (crispEchoL - crispEchoR) * 0.5f
+        val wideEchoL = echoMid * 0.35f + echoSide * 1.35f
+        val wideEchoR = echoMid * 0.35f - echoSide * 1.35f
+
+        outLeft = (wideRevL * 0.72f + wideEchoL * 0.55f).coerceIn(-1f, 1f)
+        outRight = (wideRevR * 0.72f + wideEchoR * 0.55f).coerceIn(-1f, 1f)
     }
 }
 
 fun faderToLinear(fader: Float): Float {
     if (fader <= 0.005f) return 0f
-    // 0.78 -> 0 dB (1.0f); 1.0 -> +6 dB (~2.0f); 0.0 -> -60 dB
+    // 0.78 -> 0 dB (1.0f); 1.0 -> +6 dB (~2.0f); 0.0 -> -56 dB
     val db = if (fader >= 0.78f) {
         ((fader - 0.78f) / 0.22f) * 6f
     } else {

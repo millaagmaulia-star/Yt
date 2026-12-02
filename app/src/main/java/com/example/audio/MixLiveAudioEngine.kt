@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -14,6 +15,8 @@ import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import com.example.model.CaptureStatus
 import com.example.model.ChannelState
@@ -80,11 +83,15 @@ class MixLiveAudioEngine(private val context: Context) {
     @Volatile
     private var preferredOutputDevice: AudioDeviceInfo? = null
 
+    private val sysCaptureLock = Any()
     private var engineThread: Thread? = null
     private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
 
     @Volatile
     private var systemCaptureRecord: AudioRecord? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -97,7 +104,10 @@ class MixLiveAudioEngine(private val context: Context) {
     }
 
     init {
-        audioManager.registerAudioDeviceCallback(deviceCallback, null)
+        try {
+            audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler)
+        } catch (_: Exception) {
+        }
         refreshAudioDevices()
     }
 
@@ -189,60 +199,100 @@ class MixLiveAudioEngine(private val context: Context) {
         stopSystemAudioCapture()
         backingTrackDecoder.stop()
 
-        return try {
-            mediaProjection = projection
-            // CRITICAL ANTI-FEEDBACK FIX: excludeUid(Process.myUid()) prevents capturing mixLIVE's own monitor AudioTrack!
-            val config = AudioPlaybackCaptureConfiguration.Builder(projection)
-                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                .excludeUid(Process.myUid())
-                .build()
+        return synchronized(sysCaptureLock) {
+            try {
+                val callback = object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        stopSystemAudioCapture()
+                    }
+                }
+                projection.registerCallback(callback, mainHandler)
+                projectionCallback = callback
+                mediaProjection = projection
 
-            val minBuf = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_STEREO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(framesPerBlock * 4 * 2)
+                // CRITICAL ANTI-FEEDBACK FIX: excludeUid(Process.myUid()) prevents capturing mixLIVE's own monitor AudioTrack!
+                val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .excludeUid(Process.myUid())
+                    .build()
 
-            val record = AudioRecord.Builder()
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                        .build()
+                val minBuf = AudioRecord.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(framesPerBlock * 4 * 2)
+
+                val record = AudioRecord.Builder()
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setAudioPlaybackCaptureConfig(config)
+                    .build()
+
+                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                    record.release()
+                    throw IllegalStateException("AudioPlaybackCapture record uninitialized")
+                }
+
+                record.startRecording()
+                systemCaptureRecord = record
+                _captureStatus.value = CaptureStatus(
+                    isSystemAudioCapturing = true,
+                    isBackingTrackLoaded = false,
+                    sourceLabel = "YOUTUBE / SYS LIVE"
                 )
-                .setBufferSizeInBytes(minBuf)
-                .setAudioPlaybackCaptureConfig(config)
-                .build()
-
-            record.startRecording()
-            systemCaptureRecord = record
-            _captureStatus.value = CaptureStatus(
-                isSystemAudioCapturing = true,
-                isBackingTrackLoaded = false,
-                sourceLabel = "YOUTUBE / SYS LIVE"
-            )
-            true
-        } catch (_: Exception) {
-            stopSystemAudioCapture()
-            false
+                true
+            } catch (_: Exception) {
+                stopSystemAudioCaptureLocked()
+                false
+            }
         }
     }
 
     fun stopSystemAudioCapture() {
+        synchronized(sysCaptureLock) {
+            stopSystemAudioCaptureLocked()
+        }
+    }
+
+    private fun stopSystemAudioCaptureLocked() {
         try {
             systemCaptureRecord?.stop()
+        } catch (_: Exception) {
+        }
+        try {
             systemCaptureRecord?.release()
         } catch (_: Exception) {
         }
         systemCaptureRecord = null
+
+        val proj = mediaProjection
+        val cb = projectionCallback
+        mediaProjection = null
+        projectionCallback = null
+        if (proj != null) {
+            if (cb != null) {
+                try {
+                    proj.unregisterCallback(cb)
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                proj.stop()
+            } catch (_: Exception) {
+            }
+        }
         try {
-            mediaProjection?.stop()
+            context.stopService(Intent(context, MediaCaptureForegroundService::class.java))
         } catch (_: Exception) {
         }
-        mediaProjection = null
         if (_captureStatus.value.isSystemAudioCapturing) {
             _captureStatus.value = CaptureStatus()
         }
@@ -370,22 +420,24 @@ class MixLiveAudioEngine(private val context: Context) {
 
     private fun runDspLoop() {
         var (micRecord, isMicStereo) = createMicAudioRecord()
-        val monitorTrack = createMonitorAudioTrack()
+        var monitorTrack = createMonitorAudioTrack()
 
         val micShortBuf = ShortArray(framesPerBlock * 2)
         val sysShortBuf = ShortArray(framesPerBlock * 2)
         val outShortBuf = ShortArray(framesPerBlock * 2)
 
-        // Channel 1 DSP chain
+        // Channel 1 DSP chain (with broadcast vocal clarity sculpting)
         val ch1Hpf = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(80f, 0.707f) }
         val ch1Gate = NoiseGate(sampleRate.toFloat())
+        val ch1Sculpt = VocalClaritySculpt(sampleRate.toFloat())
         val ch1Eq = ThreeBandEq(sampleRate.toFloat())
         val ch1DeEsser = DynamicDeEsser(sampleRate.toFloat())
         val ch1Comp = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 5f, releaseMs = 80f)
 
-        // Channel 2 DSP chain
+        // Channel 2 DSP chain (with broadcast vocal clarity sculpting)
         val ch2Hpf = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(80f, 0.707f) }
         val ch2Gate = NoiseGate(sampleRate.toFloat())
+        val ch2Sculpt = VocalClaritySculpt(sampleRate.toFloat())
         val ch2Eq = ThreeBandEq(sampleRate.toFloat())
         val ch2DeEsser = DynamicDeEsser(sampleRate.toFloat())
         val ch2Comp = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 5f, releaseMs = 80f)
@@ -401,11 +453,10 @@ class MixLiveAudioEngine(private val context: Context) {
         val ch4EqR = ThreeBandEq(sampleRate.toFloat())
         val ch4Comp = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 8f, releaseMs = 110f)
 
-        // FX Bus & Master Warmth + Master Brickwall Limiter
+        // True-Stereo Wide FX Bus & Master Warmth + Stereo-Linked Master Brickwall Limiter
         val fxBus = StudioFxBus(sampleRate)
         val warmth = AnalogTubeWarmth(sampleRate.toFloat())
-        val masterLimiterL = StudioCompressor(sampleRate.toFloat(), ratio = 20f, attackMs = 1f, releaseMs = 50f)
-        val masterLimiterR = StudioCompressor(sampleRate.toFloat(), ratio = 20f, attackMs = 1f, releaseMs = 50f)
+        val masterLimiter = StudioCompressor(sampleRate.toFloat(), ratio = 20f, attackMs = 1f, releaseMs = 50f)
 
         // Sidechain envelope follower
         var vocalSidechainEnv = 0f
@@ -425,264 +476,363 @@ class MixLiveAudioEngine(private val context: Context) {
         var wasMonitorActive = false
 
         while (isEngineRunning) {
-            // Reopen mic / reroute output if permission changed or USB OTG / headset was plugged/unplugged
-            val currentDeviceVersion = deviceRoutingVersion
-            if ((hasMicPermission && (!lastPermissionCheck || micRecord == null)) ||
-                (currentDeviceVersion != lastDeviceVersion)
-            ) {
-                try {
-                    micRecord?.stop()
-                    micRecord?.release()
-                } catch (_: Exception) {
+            try {
+                // Reopen mic / reroute output if permission changed or USB OTG / headset was plugged/unplugged
+                val currentDeviceVersion = deviceRoutingVersion
+                if ((hasMicPermission && (!lastPermissionCheck || micRecord == null)) ||
+                    (currentDeviceVersion != lastDeviceVersion)
+                ) {
+                    try {
+                        micRecord?.stop()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        micRecord?.release()
+                    } catch (_: Exception) {
+                    }
+                    val pair = createMicAudioRecord()
+                    micRecord = pair.first
+                    isMicStereo = pair.second
+                    if (monitorTrack == null) {
+                        monitorTrack = createMonitorAudioTrack()
+                        wasMonitorActive = false
+                    }
+                    try {
+                        monitorTrack?.setPreferredDevice(preferredOutputDevice)
+                    } catch (_: Exception) {
+                    }
+                    lastPermissionCheck = hasMicPermission
+                    lastDeviceVersion = currentDeviceVersion
                 }
-                val pair = createMicAudioRecord()
-                micRecord = pair.first
-                isMicStereo = pair.second
-                monitorTrack?.setPreferredDevice(preferredOutputDevice)
-                lastPermissionCheck = hasMicPermission
-                lastDeviceVersion = currentDeviceVersion
-            }
 
-            val c1 = ch1State
-            val c2 = ch2State
-            val c3 = ch3State
-            val c4 = ch4State
-            val m = masterState
+                val c1 = ch1State
+                val c2 = ch2State
+                val c3 = ch3State
+                val c4 = ch4State
+                val m = masterState
 
-            // Cleanly pause/flush monitorTrack when D.MONITOR is toggled so stale audio never echoes back
-            if (monitorTrack != null) {
-                if (m.directMonitorEnabled && !wasMonitorActive) {
-                    try {
-                        monitorTrack.flush()
-                        monitorTrack.play()
-                    } catch (_: Exception) {
-                    }
-                    wasMonitorActive = true
-                } else if (!m.directMonitorEnabled && wasMonitorActive) {
-                    try {
-                        monitorTrack.pause()
-                        monitorTrack.flush()
-                    } catch (_: Exception) {
-                    }
+                if (monitorTrack == null && m.directMonitorEnabled) {
+                    monitorTrack = createMonitorAudioTrack()
                     wasMonitorActive = false
                 }
-            }
 
-            ch1Eq.update(c1.eqLow, c1.eqMid, c1.eqHigh)
-            ch2Eq.update(c2.eqLow, c2.eqMid, c2.eqHigh)
-            ch3EqL.update(c3.eqLow, c3.eqMid, c3.eqHigh)
-            ch3EqR.update(c3.eqLow, c3.eqMid, c3.eqHigh)
-            ch4EqL.update(c4.eqLow, c4.eqMid, c4.eqHigh)
-            ch4EqR.update(c4.eqLow, c4.eqMid, c4.eqHigh)
+                // Cleanly pause/flush monitorTrack when D.MONITOR is toggled so stale audio never echoes back
+                val currentMonitor = monitorTrack
+                if (currentMonitor != null) {
+                    if (m.directMonitorEnabled && !wasMonitorActive) {
+                        try {
+                            currentMonitor.flush()
+                            currentMonitor.play()
+                            wasMonitorActive = true
+                        } catch (_: Exception) {
+                            try {
+                                currentMonitor.release()
+                            } catch (_: Exception) {
+                            }
+                            monitorTrack = null
+                            wasMonitorActive = false
+                        }
+                    } else if (!m.directMonitorEnabled && wasMonitorActive) {
+                        try {
+                            currentMonitor.pause()
+                            currentMonitor.flush()
+                        } catch (_: Exception) {
+                        }
+                        wasMonitorActive = false
+                    }
+                }
 
-            val anySolo = c1.solo || c2.solo || c3.solo || c4.solo
-            val ch1Audible = !c1.mute && (!anySolo || c1.solo)
-            val ch2Audible = !c2.mute && (!anySolo || c2.solo)
-            val ch3Audible = !c3.mute && (!anySolo || c3.solo)
-            val ch4Audible = !c4.mute && (!anySolo || c4.solo)
+                ch1Eq.update(c1.eqLow, c1.eqMid, c1.eqHigh)
+                ch2Eq.update(c2.eqLow, c2.eqMid, c2.eqHigh)
+                ch3EqL.update(c3.eqLow, c3.eqMid, c3.eqHigh)
+                ch3EqR.update(c3.eqLow, c3.eqMid, c3.eqHigh)
+                ch4EqL.update(c4.eqLow, c4.eqMid, c4.eqHigh)
+                ch4EqR.update(c4.eqLow, c4.eqMid, c4.eqHigh)
 
-            val fader1 = faderToLinear(c1.fader)
-            val fader2 = faderToLinear(c2.fader)
-            val fader3 = faderToLinear(c3.fader)
-            val fader4 = faderToLinear(c4.fader)
-            val faderMaster = faderToLinear(m.masterFader)
+                val anySolo = c1.solo || c2.solo || c3.solo || c4.solo
+                val ch1Audible = !c1.mute && (!anySolo || c1.solo)
+                val ch2Audible = !c2.mute && (!anySolo || c2.solo)
+                val ch3Audible = !c3.mute && (!anySolo || c3.solo)
+                val ch4Audible = !c4.mute && (!anySolo || c4.solo)
 
-            val pan1Angle = ((c1.pan + 1f) * 0.25f * Math.PI).toFloat()
-            val pan1L = cos(pan1Angle)
-            val pan1R = sin(pan1Angle)
+                val fader1 = faderToLinear(c1.fader)
+                val fader2 = faderToLinear(c2.fader)
+                val fader3 = faderToLinear(c3.fader)
+                val fader4 = faderToLinear(c4.fader)
+                val faderMaster = faderToLinear(m.masterFader)
 
-            val pan2Angle = ((c2.pan + 1f) * 0.25f * Math.PI).toFloat()
-            val pan2L = cos(pan2Angle)
-            val pan2R = sin(pan2Angle)
+                val pan1Angle = ((c1.pan + 1f) * 0.25f * Math.PI).toFloat()
+                val pan1L = cos(pan1Angle)
+                val pan1R = sin(pan1Angle)
 
-            val micSamplesRead = if (micRecord != null) {
-                val needed = if (isMicStereo) framesPerBlock * 2 else framesPerBlock
-                micRecord.read(micShortBuf, 0, needed)
-            } else {
-                0
-            }
+                val pan2Angle = ((c2.pan + 1f) * 0.25f * Math.PI).toFloat()
+                val pan2L = cos(pan2Angle)
+                val pan2R = sin(pan2Angle)
 
-            val sysRec = systemCaptureRecord
-            val sysSamplesRead = if (sysRec != null) {
-                sysRec.read(sysShortBuf, 0, framesPerBlock * 2, AudioRecord.READ_NON_BLOCKING)
-            } else {
-                0
-            }
+                val micSamplesRead = if (micRecord != null) {
+                    val needed = if (isMicStereo) framesPerBlock * 2 else framesPerBlock
+                    try {
+                        val readCount = micRecord.read(micShortBuf, 0, needed)
+                        if (readCount < 0) {
+                            try {
+                                micRecord.stop()
+                            } catch (_: Exception) {
+                            }
+                            try {
+                                micRecord.release()
+                            } catch (_: Exception) {
+                            }
+                            micRecord = null
+                            0
+                        } else {
+                            readCount
+                        }
+                    } catch (_: Exception) {
+                        try {
+                            micRecord?.release()
+                        } catch (_: Exception) {
+                        }
+                        micRecord = null
+                        0
+                    }
+                } else {
+                    0
+                }
 
-            var blockPeak1 = 0f
-            var blockPeak2 = 0f
-            var blockPeak3 = 0f
-            var blockPeak4 = 0f
-            var blockPeakML = 0f
-            var blockPeakMR = 0f
-            var blockDuckDb = 0f
-            var limiterTripped = false
+                var hasSysAudio = false
+                var sysSamplesRead = 0
+                var sysCaptureFailed = false
+                synchronized(sysCaptureLock) {
+                    val sysRec = systemCaptureRecord
+                    if (sysRec != null) {
+                        hasSysAudio = true
+                        try {
+                            val readCount = sysRec.read(sysShortBuf, 0, framesPerBlock * 2, AudioRecord.READ_NON_BLOCKING)
+                            if (readCount < 0) {
+                                sysCaptureFailed = true
+                            } else {
+                                sysSamplesRead = readCount
+                            }
+                        } catch (_: Exception) {
+                            sysCaptureFailed = true
+                        }
+                    }
+                }
+                if (sysCaptureFailed) {
+                    stopSystemAudioCapture()
+                    hasSysAudio = false
+                    sysSamplesRead = 0
+                }
 
-            for (i in 0 until framesPerBlock) {
-                val rawL: Float
-                val rawR: Float
-                if (micSamplesRead > 0) {
-                    if (isMicStereo && (i * 2 + 1) < micSamplesRead) {
-                        rawL = micShortBuf[i * 2] / 32768f
-                        rawR = micShortBuf[i * 2 + 1] / 32768f
-                    } else if (!isMicStereo && i < micSamplesRead) {
-                        rawL = micShortBuf[i] / 32768f
-                        // Keep Ch 2 silent for mono internal/headset mics to avoid doubling the vocal
-                        rawR = 0f
+                var blockPeak1 = 0f
+                var blockPeak2 = 0f
+                var blockPeak3 = 0f
+                var blockPeak4 = 0f
+                var blockPeakML = 0f
+                var blockPeakMR = 0f
+                var blockDuckDb = 0f
+
+                for (i in 0 until framesPerBlock) {
+                    val rawL: Float
+                    val rawR: Float
+                    if (micSamplesRead > 0) {
+                        if (isMicStereo && (i * 2 + 1) < micSamplesRead) {
+                            rawL = micShortBuf[i * 2] / 32768f
+                            rawR = micShortBuf[i * 2 + 1] / 32768f
+                        } else if (!isMicStereo && i < micSamplesRead) {
+                            rawL = micShortBuf[i] / 32768f
+                            // Keep Ch 2 silent for mono internal/headset mics to avoid doubling the vocal
+                            rawR = 0f
+                        } else {
+                            rawL = 0f
+                            rawR = 0f
+                        }
                     } else {
                         rawL = 0f
                         rawR = 0f
                     }
-                } else {
-                    rawL = 0f
-                    rawR = 0f
-                }
 
-                // Channel 1: Karaoke Vocal
-                var s1 = rawL * c1.gain
-                if (c1.hpfEnabled) s1 = ch1Hpf.process(s1)
-                s1 = ch1Gate.process(s1, c1.noiseGateEnabled)
-                s1 = ch1Eq.process(s1)
-                s1 = ch1DeEsser.process(s1, c1.deEsserAmount)
-                s1 = ch1Comp.process(s1, c1.compAmount)
-                val post1 = if (ch1Audible) s1 * fader1 else 0f
-                blockPeak1 = max(blockPeak1, abs(post1))
+                    // Channel 1: Karaoke Vocal (clear centered presence)
+                    var s1 = rawL * c1.gain
+                    if (c1.hpfEnabled) s1 = ch1Hpf.process(s1)
+                    s1 = ch1Gate.process(s1, c1.noiseGateEnabled)
+                    s1 = ch1Sculpt.process(s1)
+                    s1 = ch1Eq.process(s1)
+                    s1 = ch1DeEsser.process(s1, c1.deEsserAmount)
+                    s1 = ch1Comp.process(s1, c1.compAmount)
+                    val post1 = if (ch1Audible) s1 * fader1 else 0f
+                    blockPeak1 = max(blockPeak1, abs(post1))
 
-                // Channel 2: Ngobrol Vocal
-                var s2 = rawR * c2.gain
-                if (c2.hpfEnabled) s2 = ch2Hpf.process(s2)
-                s2 = ch2Gate.process(s2, c2.noiseGateEnabled)
-                s2 = ch2Eq.process(s2)
-                s2 = ch2DeEsser.process(s2, c2.deEsserAmount)
-                s2 = ch2Comp.process(s2, c2.compAmount)
-                val post2 = if (ch2Audible) s2 * fader2 else 0f
-                blockPeak2 = max(blockPeak2, abs(post2))
+                    // Channel 2: Ngobrol Vocal (clear centered presence)
+                    var s2 = rawR * c2.gain
+                    if (c2.hpfEnabled) s2 = ch2Hpf.process(s2)
+                    s2 = ch2Gate.process(s2, c2.noiseGateEnabled)
+                    s2 = ch2Sculpt.process(s2)
+                    s2 = ch2Eq.process(s2)
+                    s2 = ch2DeEsser.process(s2, c2.deEsserAmount)
+                    s2 = ch2Comp.process(s2, c2.compAmount)
+                    val post2 = if (ch2Audible) s2 * fader2 else 0f
+                    blockPeak2 = max(blockPeak2, abs(post2))
 
-                // Sidechain vocal detector
-                val vocalKey = max(abs(post1), abs(post2))
-                vocalSidechainEnv = if (vocalKey > vocalSidechainEnv) {
-                    scAttack * vocalSidechainEnv + (1f - scAttack) * vocalKey
-                } else {
-                    scRelease * vocalSidechainEnv + (1f - scRelease) * vocalKey
-                }
-
-                // Channel 3: YouTube / Backing Track
-                var s3L = 0f
-                var s3R = 0f
-                if (sysRec != null && (i * 2 + 1) < sysSamplesRead) {
-                    s3L = sysShortBuf[i * 2] / 32768f
-                    s3R = sysShortBuf[i * 2 + 1] / 32768f
-                } else if (backingTrackDecoder.isPlaying) {
-                    val frame = backingTrackDecoder.readStereoFrame()
-                    s3L = frame.first
-                    s3R = frame.second
-                }
-                s3L = ch3EqL.process(s3L * c3.gain)
-                s3R = ch3EqR.process(s3R * c3.gain)
-
-                val duckGain = if (c4.sidechainEnabled && c4.sidechainAmount > 0.02f) {
-                    val threshold = 0.04f
-                    val over = max(0f, vocalSidechainEnv - threshold)
-                    val reduction = (over * 4.5f * c4.sidechainAmount).coerceIn(0f, 0.82f)
-                    val g = 1f - reduction
-                    if (g < 0.99f) {
-                        blockDuckDb = max(blockDuckDb, -20f * (ln(max(g, 0.05f)) / ln(10f)))
+                    // Sidechain vocal detector
+                    val vocalKey = max(abs(post1), abs(post2))
+                    vocalSidechainEnv = if (vocalKey > vocalSidechainEnv) {
+                        scAttack * vocalSidechainEnv + (1f - scAttack) * vocalKey
+                    } else {
+                        scRelease * vocalSidechainEnv + (1f - scRelease) * vocalKey
                     }
-                    g
-                } else {
-                    1f
+
+                    // Channel 3: YouTube / Backing Track
+                    var s3L = 0f
+                    var s3R = 0f
+                    if (hasSysAudio && (i * 2 + 1) < sysSamplesRead) {
+                        s3L = sysShortBuf[i * 2] / 32768f
+                        s3R = sysShortBuf[i * 2 + 1] / 32768f
+                    } else if (backingTrackDecoder.isPlaying && backingTrackDecoder.readStereoFrame()) {
+                        s3L = backingTrackDecoder.outLeft
+                        s3R = backingTrackDecoder.outRight
+                    }
+                    s3L = ch3EqL.process(s3L * c3.gain)
+                    s3R = ch3EqR.process(s3R * c3.gain)
+
+                    val duckGain = if (c4.sidechainEnabled && c4.sidechainAmount > 0.02f) {
+                        val threshold = 0.04f
+                        val over = max(0f, vocalSidechainEnv - threshold)
+                        val reduction = (over * 4.5f * c4.sidechainAmount).coerceIn(0f, 0.82f)
+                        val g = 1f - reduction
+                        if (g < 0.99f) {
+                            blockDuckDb = max(blockDuckDb, -20f * (ln(max(g, 0.05f)) / ln(10f)))
+                        }
+                        g
+                    } else {
+                        1f
+                    }
+
+                    val post3L = if (ch3Audible) s3L * fader3 * duckGain else 0f
+                    val post3R = if (ch3Audible) s3R * fader3 * duckGain else 0f
+                    blockPeak3 = max(blockPeak3, max(abs(post3L), abs(post3R)))
+
+                    // Channel 4: Sub-Mix Bus (sums Ch 1 + Ch 2 + Ch 3; centered dry vocals + stereo music)
+                    var busL = (post1 * pan1L + post2 * pan2L + post3L) * c4.gain
+                    var busR = (post1 * pan1R + post2 * pan2R + post3R) * c4.gain
+                    busL = ch4BoxCutL.process(busL)
+                    busR = ch4BoxCutR.process(busR)
+                    busL = ch4EqL.process(busL)
+                    busR = ch4EqR.process(busR)
+
+                    val busCompGain = ch4Comp.computeStereoGain(busL, busR, c4.compAmount)
+                    busL *= busCompGain
+                    busR *= busCompGain
+
+                    val post4L = if (ch4Audible) busL * fader4 else 0f
+                    val post4R = if (ch4Audible) busR * fader4 else 0f
+                    blockPeak4 = max(blockPeak4, max(abs(post4L), abs(post4R)))
+
+                    // True-Stereo Wide Reverb & Ping-Pong Echo FX (sits on L/R sides leaving center vocal clear)
+                    val fxGate = if (ch4Audible) 1f else 0f
+                    val revSend = (post1 * c1.reverbSend + post2 * c2.reverbSend) * fxGate
+                    val echoSend = (post1 * c1.echoSend + post2 * c2.echoSend) * fxGate
+                    fxBus.process(revSend, echoSend)
+
+                    var masterL = warmth.processLeft(post4L + fxBus.outLeft, m.warmthEnabled)
+                    var masterR = warmth.processRight(post4R + fxBus.outRight, m.warmthEnabled)
+
+                    // Stereo-linked master limiter preserves phantom vocal center during limiting
+                    val limiterGain = masterLimiter.computeStereoGain(
+                        masterL,
+                        masterR,
+                        1f,
+                        thresholdOverrideDb = m.limiterThresholdDb
+                    )
+                    masterL *= limiterGain
+                    masterR *= limiterGain
+
+                    masterL = (masterL * faderMaster).coerceIn(-0.999f, 0.999f)
+                    masterR = (masterR * faderMaster).coerceIn(-0.999f, 0.999f)
+
+                    blockPeakML = max(blockPeakML, abs(masterL))
+                    blockPeakMR = max(blockPeakMR, abs(masterR))
+
+                    val pcmL = (masterL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    val pcmR = (masterR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    outShortBuf[i * 2] = pcmL
+                    outShortBuf[i * 2 + 1] = pcmR
                 }
 
-                val post3L = if (ch3Audible) s3L * fader3 * duckGain else 0f
-                val post3R = if (ch3Audible) s3R * fader3 * duckGain else 0f
-                blockPeak3 = max(blockPeak3, max(abs(post3L), abs(post3R)))
-
-                // Channel 4: Sub-Mix Bus (sums Ch 1 + Ch 2 + Ch 3)
-                var busL = (post1 * pan1L + post2 * pan2L + post3L) * c4.gain
-                var busR = (post1 * pan1R + post2 * pan2R + post3R) * c4.gain
-                busL = ch4BoxCutL.process(busL)
-                busR = ch4BoxCutR.process(busR)
-                busL = ch4EqL.process(busL)
-                busR = ch4EqR.process(busR)
-
-                val busCompGain = ch4Comp.computeStereoGain(busL, busR, c4.compAmount)
-                busL *= busCompGain
-                busR *= busCompGain
-
-                val post4L = if (ch4Audible) busL * fader4 else 0f
-                val post4R = if (ch4Audible) busR * fader4 else 0f
-                blockPeak4 = max(blockPeak4, max(abs(post4L), abs(post4R)))
-
-                // Gate FX send cleanly when Sub-Mix bus is muted
-                val fxGate = if (ch4Audible) 1f else 0f
-                val revSend = (post1 * c1.reverbSend + post2 * c2.reverbSend) * fxGate
-                val echoSend = (post1 * c1.echoSend + post2 * c2.echoSend) * fxGate
-                val (fxL, fxR) = fxBus.process(revSend, echoSend)
-
-                var masterL = warmth.processLeft(post4L + fxL, m.warmthEnabled)
-                var masterR = warmth.processRight(post4R + fxR, m.warmthEnabled)
-
-                masterL = masterLimiterL.process(masterL, 1f, thresholdOverrideDb = m.limiterThresholdDb)
-                masterR = masterLimiterR.process(masterR, 1f, thresholdOverrideDb = m.limiterThresholdDb)
-                if (masterLimiterL.isCompressing || masterLimiterR.isCompressing) {
-                    limiterTripped = true
+                if (wavRecorder.isRecording) {
+                    wavRecorder.writeStereoSamples(outShortBuf, framesPerBlock * 2)
                 }
 
-                masterL = (masterL * faderMaster).coerceIn(-0.999f, 0.999f)
-                masterR = (masterR * faderMaster).coerceIn(-0.999f, 0.999f)
+                val activeTrack = monitorTrack
+                if (m.directMonitorEnabled && activeTrack != null) {
+                    try {
+                        val written = activeTrack.write(outShortBuf, 0, framesPerBlock * 2, AudioTrack.WRITE_NON_BLOCKING)
+                        if (written < 0) {
+                            try {
+                                activeTrack.stop()
+                            } catch (_: Exception) {
+                            }
+                            try {
+                                activeTrack.release()
+                            } catch (_: Exception) {
+                            }
+                            monitorTrack = null
+                            wasMonitorActive = false
+                        }
+                    } catch (_: Exception) {
+                        try {
+                            activeTrack.release()
+                        } catch (_: Exception) {
+                        }
+                        monitorTrack = null
+                        wasMonitorActive = false
+                    }
+                }
 
-                blockPeakML = max(blockPeakML, abs(masterL))
-                blockPeakMR = max(blockPeakMR, abs(masterR))
+                val target1 = linearToMeterNorm(blockPeak1)
+                val target2 = linearToMeterNorm(blockPeak2)
+                val target3 = linearToMeterNorm(blockPeak3)
+                val target4 = linearToMeterNorm(blockPeak4)
+                val targetML = linearToMeterNorm(blockPeakML)
+                val targetMR = linearToMeterNorm(blockPeakMR)
 
-                val pcmL = (masterL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-                val pcmR = (masterR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-                outShortBuf[i * 2] = pcmL
-                outShortBuf[i * 2 + 1] = pcmR
-            }
+                meterCh1 = if (target1 > meterCh1) target1 else meterCh1 * 0.86f
+                meterCh2 = if (target2 > meterCh2) target2 else meterCh2 * 0.86f
+                meterCh3 = if (target3 > meterCh3) target3 else meterCh3 * 0.86f
+                meterCh4 = if (target4 > meterCh4) target4 else meterCh4 * 0.86f
+                meterMasterL = if (targetML > meterMasterL) targetML else meterMasterL * 0.86f
+                meterMasterR = if (targetMR > meterMasterR) targetMR else meterMasterR * 0.86f
 
-            if (wavRecorder.isRecording) {
-                wavRecorder.writeStereoSamples(outShortBuf, framesPerBlock * 2)
-            }
+                val now = System.currentTimeMillis()
+                if (now - lastMeterEmitMs >= 16L) {
+                    lastMeterEmitMs = now
+                    _meterState.value = MeterState(
+                        ch1Level = meterCh1,
+                        ch2Level = meterCh2,
+                        ch3Level = meterCh3,
+                        ch4Level = meterCh4,
+                        ch1Gr = ch1Comp.lastGainReductionNorm,
+                        ch2Gr = ch2Comp.lastGainReductionNorm,
+                        ch4Gr = ch4Comp.lastGainReductionNorm,
+                        masterLeftLevel = meterMasterL,
+                        masterRightLevel = meterMasterR,
+                        limiterActive = masterLimiter.isCompressing,
+                        sidechainDuckingDb = blockDuckDb
+                    )
+                }
 
-            if (m.directMonitorEnabled && monitorTrack != null) {
-                monitorTrack.write(outShortBuf, 0, framesPerBlock * 2, AudioTrack.WRITE_NON_BLOCKING)
-            }
-
-            val target1 = linearToMeterNorm(blockPeak1)
-            val target2 = linearToMeterNorm(blockPeak2)
-            val target3 = linearToMeterNorm(blockPeak3)
-            val target4 = linearToMeterNorm(blockPeak4)
-            val targetML = linearToMeterNorm(blockPeakML)
-            val targetMR = linearToMeterNorm(blockPeakMR)
-
-            meterCh1 = if (target1 > meterCh1) target1 else meterCh1 * 0.86f
-            meterCh2 = if (target2 > meterCh2) target2 else meterCh2 * 0.86f
-            meterCh3 = if (target3 > meterCh3) target3 else meterCh3 * 0.86f
-            meterCh4 = if (target4 > meterCh4) target4 else meterCh4 * 0.86f
-            meterMasterL = if (targetML > meterMasterL) targetML else meterMasterL * 0.86f
-            meterMasterR = if (targetMR > meterMasterR) targetMR else meterMasterR * 0.86f
-
-            val now = System.currentTimeMillis()
-            if (now - lastMeterEmitMs >= 16L) {
-                lastMeterEmitMs = now
-                _meterState.value = MeterState(
-                    ch1Level = meterCh1,
-                    ch2Level = meterCh2,
-                    ch3Level = meterCh3,
-                    ch4Level = meterCh4,
-                    ch1Gr = ch1Comp.lastGainReductionNorm,
-                    ch2Gr = ch2Comp.lastGainReductionNorm,
-                    ch4Gr = ch4Comp.lastGainReductionNorm,
-                    masterLeftLevel = meterMasterL,
-                    masterRightLevel = meterMasterR,
-                    limiterActive = limiterTripped,
-                    sidechainDuckingDb = blockDuckDb
-                )
-            }
-
-            if (micRecord == null) {
+                if (micRecord == null) {
+                    try {
+                        Thread.sleep(5)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            } catch (_: InterruptedException) {
+                break
+            } catch (_: Throwable) {
                 try {
-                    Thread.sleep(5)
+                    Thread.sleep(10)
                 } catch (_: InterruptedException) {
                     break
                 }
@@ -691,18 +841,27 @@ class MixLiveAudioEngine(private val context: Context) {
 
         try {
             micRecord?.stop()
+        } catch (_: Exception) {
+        }
+        try {
             micRecord?.release()
         } catch (_: Exception) {
         }
         try {
             monitorTrack?.stop()
+        } catch (_: Exception) {
+        }
+        try {
             monitorTrack?.release()
         } catch (_: Exception) {
         }
     }
 
     fun release() {
-        audioManager.unregisterAudioDeviceCallback(deviceCallback)
+        try {
+            audioManager.unregisterAudioDeviceCallback(deviceCallback)
+        } catch (_: Exception) {
+        }
         stopAudioEngine()
     }
 }

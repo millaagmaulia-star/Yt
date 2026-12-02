@@ -175,22 +175,37 @@ class BackingTrackDecoder(private val context: Context, private val targetSample
         return if (diff >= 0) diff else ringSize + diff
     }
 
-    fun readStereoFrame(): Pair<Float, Float> {
-        if (!isPlaying) return 0f to 0f
+    var outLeft: Float = 0f
+        private set
+    var outRight: Float = 0f
+        private set
+
+    fun readStereoFrame(): Boolean {
+        if (!isPlaying) {
+            outLeft = 0f
+            outRight = 0f
+            return false
+        }
         val r = readPos
         val w = writePos
         val avail = if (w >= r) w - r else ringSize + (w - r)
-        if (avail < 2) return 0f to 0f
-        val l = ringBuffer[r]
+        if (avail < 2) {
+            outLeft = 0f
+            outRight = 0f
+            return false
+        }
+        outLeft = ringBuffer[r]
         val nextR = if (r + 1 >= ringSize) 0 else r + 1
-        val rSample = ringBuffer[nextR]
+        outRight = ringBuffer[nextR]
         readPos = if (nextR + 1 >= ringSize) 0 else nextR + 1
-        return l to rSample
+        return true
     }
 
     fun stop() {
         running = false
         isPlaying = false
+        outLeft = 0f
+        outRight = 0f
         decodeThread?.interrupt()
         decodeThread = null
         writePos = 0

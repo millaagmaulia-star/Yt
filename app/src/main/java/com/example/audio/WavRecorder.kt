@@ -24,11 +24,14 @@ class WavRecorder(private val context: Context, private val sampleRate: Int = 48
     private var currentFileName: String = ""
     private var totalAudioBytes: Long = 0L
 
+    private val writeLock = Any()
+    private var pcmByteScratch = ByteArray(0)
+
     @Volatile
     var isRecording: Boolean = false
         private set
 
-    fun startRecording(): Boolean {
+    fun startRecording(): Boolean = synchronized(writeLock) {
         if (isRecording) return true
         return try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -51,20 +54,27 @@ class WavRecorder(private val context: Context, private val sampleRate: Int = 48
 
     fun writeStereoSamples(interleavedPcm: ShortArray, sampleCount: Int) {
         if (!isRecording) return
-        val stream = outputStream ?: return
-        try {
-            val byteBuffer = ByteBuffer.allocate(sampleCount * 2).order(ByteOrder.LITTLE_ENDIAN)
-            for (i in 0 until sampleCount) {
-                byteBuffer.putShort(interleavedPcm[i])
+        synchronized(writeLock) {
+            if (!isRecording) return
+            val stream = outputStream ?: return
+            try {
+                val neededBytes = sampleCount * 2
+                if (pcmByteScratch.size < neededBytes) {
+                    pcmByteScratch = ByteArray(neededBytes)
+                }
+                for (i in 0 until sampleCount) {
+                    val sample = interleavedPcm[i].toInt()
+                    pcmByteScratch[i * 2] = (sample and 0xFF).toByte()
+                    pcmByteScratch[i * 2 + 1] = ((sample ushr 8) and 0xFF).toByte()
+                }
+                stream.write(pcmByteScratch, 0, neededBytes)
+                totalAudioBytes += neededBytes
+            } catch (_: Exception) {
             }
-            val bytes = byteBuffer.array()
-            stream.write(bytes)
-            totalAudioBytes += bytes.size
-        } catch (_: Exception) {
         }
     }
 
-    fun stopRecording(): Pair<String?, Uri?> {
+    fun stopRecording(): Pair<String?, Uri?> = synchronized(writeLock) {
         if (!isRecording) return null to null
         isRecording = false
         try {

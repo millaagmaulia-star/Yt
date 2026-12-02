@@ -7,6 +7,7 @@ import com.example.audio.NoiseGate
 import com.example.audio.StudioCompressor
 import com.example.audio.StudioFxBus
 import com.example.audio.ThreeBandEq
+import com.example.audio.VocalClaritySculpt
 import com.example.audio.faderToLinear
 import com.example.audio.linearToMeterNorm
 import org.junit.Assert.assertEquals
@@ -21,28 +22,59 @@ class MixerDspUnitTest {
     fun dspChainProcessesBoundedAudioWithoutNaN() {
         val sr = 48000f
         val hpf = BiquadFilter(sr).apply { setHighPass(80f, 0.707f) }
-        val eq = ThreeBandEq(sr).apply { update(2f, -1f, 3f) }
         val gate = NoiseGate(sr)
+        val sculpt = VocalClaritySculpt(sr)
+        val eq = ThreeBandEq(sr).apply { update(2f, -1f, 3f) }
         val deEsser = DynamicDeEsser(sr)
         val comp = StudioCompressor(sr, ratio = 4f)
         val fx = StudioFxBus(48000)
         val warmth = AnalogTubeWarmth(sr)
         val limiter = StudioCompressor(sr, ratio = 20f, attackMs = 1f, releaseMs = 50f)
 
-        for (i in 0 until 1024) {
+        for (i in 0 until 2048) {
             val input = if (i % 20 == 0) 0.8f else 0.15f
             var s = hpf.process(input)
             s = gate.process(s, true)
+            s = sculpt.process(s)
             s = eq.process(s)
             s = deEsser.process(s, 0.5f)
             s = comp.process(s, 0.6f)
-            val (fxL, fxR) = fx.process(s * 0.3f, s * 0.2f)
-            val warmL = warmth.processLeft(s + fxL, true)
-            val outL = limiter.process(warmL, 1f, thresholdOverrideDb = -0.5f)
+            fx.process(s * 0.3f, s * 0.2f)
+            val warmL = warmth.processLeft(s + fx.outLeft, true)
+            val warmR = warmth.processRight(s + fx.outRight, true)
+            val limGain = limiter.computeStereoGain(warmL, warmR, 1f, thresholdOverrideDb = -0.5f)
+            val outL = warmL * limGain
+            val outR = warmR * limGain
             assertFalse(outL.isNaN())
-            assertFalse(fxR.isNaN())
+            assertFalse(outR.isNaN())
             assertTrue(abs(outL) < 2.0f)
+            assertTrue(abs(outR) < 2.0f)
         }
+    }
+
+    @Test
+    fun stereoReverbSpreadsToLeftRightSidesWhileKeepingCenterClear() {
+        val fx = StudioFxBus(48000)
+        var midEnergy = 0.0
+        var sideEnergy = 0.0
+
+        // Feed an impulse + tone burst into reverb send (echo = 0) and inspect stereo bloom
+        for (i in 0 until 8000) {
+            val revIn = if (i in 0..400) 0.5f * kotlin.math.sin(i * 0.15f) else 0f
+            fx.process(revIn, 0f)
+            val l = fx.outLeft
+            val r = fx.outRight
+            val mid = (l + r) * 0.5
+            val side = (l - r) * 0.5
+            midEnergy += mid * mid
+            sideEnergy += side * side
+        }
+
+        assertTrue("Expected audible stereo side energy", sideEnergy > 0.01)
+        assertTrue(
+            "Expected wide L/R side reverb ($sideEnergy) > center mid ($midEnergy)",
+            sideEnergy > midEnergy
+        )
     }
 
     @Test
@@ -58,6 +90,13 @@ class MixerDspUnitTest {
         val comp = StudioCompressor(48000f, ratio = 4f)
         val gain = comp.computeStereoGain(0.5f, -0.5f, 0.8f)
         assertTrue(gain.isFinite() && gain in 0.05f..2.0f)
+
+        val limiter = StudioCompressor(48000f, ratio = 20f, attackMs = 1f, releaseMs = 50f)
+        var linkedGain = 1f
+        repeat(240) {
+            linkedGain = limiter.computeStereoGain(0.95f, 0.1f, 1f, thresholdOverrideDb = -3f)
+        }
+        assertTrue(linkedGain.isFinite() && linkedGain < 1.0f)
 
         val filter = BiquadFilter(48000f).apply { setHighPass(80f, 0.707f) }
         val recovered = filter.process(Float.NaN)

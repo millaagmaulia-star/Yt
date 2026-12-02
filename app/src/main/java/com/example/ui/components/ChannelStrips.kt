@@ -31,13 +31,10 @@ import com.example.model.ChannelState
 import com.example.model.MasterState
 import com.example.model.MeterState
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.KnobBlue
 import com.example.ui.theme.KnobCyan
-import com.example.ui.theme.KnobGreen
 import com.example.ui.theme.KnobPurple
 import com.example.ui.theme.KnobRed
 import com.example.ui.theme.KnobSilver
-import com.example.ui.theme.KnobYellow
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedBlue
 import com.example.ui.theme.LedGreen
@@ -56,10 +53,13 @@ fun VocalChannelStrip(
     channel: ChannelState,
     meterLevel: Float,
     grLevel: Float,
+    sidechainActive: Boolean,
+    onOpenEq: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val rackScroll = rememberScrollState()
+    val stripAccent = if (channel.id == 1) LedBlue else LedGreen
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -74,10 +74,10 @@ fun VocalChannelStrip(
         StripLabelPlate(
             title = channel.fullLabel,
             subtitle = channel.inputLabel,
-            accentColor = if (channel.id == 1) LedBlue else LedGreen
+            accentColor = stripAccent
         )
 
-        // Compact 2-column DSP rack tailored to portrait phone screens (zero scroll on standard phones)
+        // Compact 2-column DSP rack tailored to portrait phone screens
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -99,53 +99,37 @@ fun VocalChannelStrip(
                     capColor = KnobRed,
                     valueFormatter = { v -> "${((v - 1f) * 18f).roundToInt()}dB" },
                     onValueChange = { v -> onUpdate { it.copy(gain = v) } },
-                    knobSize = 23.dp,
+                    knobSize = 22.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "ch${channel.id}_gain"
                 )
                 RotaryKnob(
-                    label = "HIGH",
-                    value = channel.eqHigh,
-                    range = -12f..12f,
+                    label = "PAN",
+                    value = channel.pan,
+                    range = -1f..1f,
                     defaultValue = 0f,
-                    capColor = KnobBlue,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqHigh = v) } },
-                    knobSize = 23.dp,
+                    capColor = KnobSilver,
+                    valueFormatter = { v ->
+                        when {
+                            v < -0.08f -> "L${(-v * 50).roundToInt()}"
+                            v > 0.08f -> "R${(v * 50).roundToInt()}"
+                            else -> "C"
+                        }
+                    },
+                    onValueChange = { v -> onUpdate { it.copy(pan = v) } },
+                    knobSize = 22.dp,
                     modifier = Modifier.weight(1f),
-                    testTag = "ch${channel.id}_high"
+                    testTag = "ch${channel.id}_pan"
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                RotaryKnob(
-                    label = "MID",
-                    value = channel.eqMid,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobYellow,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqMid = v) } },
-                    knobSize = 23.dp,
-                    modifier = Modifier.weight(1f),
-                    testTag = "ch${channel.id}_mid"
-                )
-                RotaryKnob(
-                    label = "LOW",
-                    value = channel.eqLow,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobGreen,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqLow = v) } },
-                    knobSize = 23.dp,
-                    modifier = Modifier.weight(1f),
-                    testTag = "ch${channel.id}_low"
-                )
-            }
+            // 7-Band Graphic Equalizer Card (opens precision 7-band EQ editor)
+            MiniSevenBandEqButton(
+                eqBands = channel.eqBands,
+                accentColor = stripAccent,
+                onClick = onOpenEq,
+                testTag = "ch${channel.id}_7eq_button"
+            )
 
             // NOISE GATE + HPF 80Hz side-by-side
             Row(
@@ -158,8 +142,8 @@ fun VocalChannelStrip(
                     activeColor = LedGreen,
                     onClick = { onUpdate { it.copy(noiseGateEnabled = !it.noiseGateEnabled) } },
                     modifier = Modifier.weight(1f),
-                    height = 20.dp,
-                    fontSizeSp = 6.5f,
+                    height = 19.dp,
+                    fontSizeSp = 6.4f,
                     testTag = "ch${channel.id}_gate"
                 )
                 HardwareLedButton(
@@ -168,8 +152,8 @@ fun VocalChannelStrip(
                     activeColor = LedAmber,
                     onClick = { onUpdate { it.copy(hpfEnabled = !it.hpfEnabled) } },
                     modifier = Modifier.weight(1f),
-                    height = 20.dp,
-                    fontSizeSp = 6.5f,
+                    height = 19.dp,
+                    fontSizeSp = 6.4f,
                     testTag = "ch${channel.id}_hpf"
                 )
             }
@@ -184,7 +168,7 @@ fun VocalChannelStrip(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.weight(1f)
                 ) {
-                    LedDot(isOn = grLevel > 0.06f, onColor = LedAmber, label = "GR", size = 5.dp)
+                    LedDot(isOn = grLevel > 0.06f, onColor = LedAmber, label = "GR", size = 4.5.dp)
                     RotaryKnob(
                         label = "COMP",
                         value = channel.compAmount,
@@ -193,7 +177,7 @@ fun VocalChannelStrip(
                         capColor = KnobSilver,
                         valueFormatter = { v -> "${(v * 100).roundToInt()}%" },
                         onValueChange = { v -> onUpdate { it.copy(compAmount = v) } },
-                        knobSize = 22.dp,
+                        knobSize = 21.dp,
                         testTag = "ch${channel.id}_comp"
                     )
                 }
@@ -205,7 +189,7 @@ fun VocalChannelStrip(
                     capColor = KnobSilver,
                     valueFormatter = { v -> "${(v * 100).roundToInt()}%" },
                     onValueChange = { v -> onUpdate { it.copy(deEsserAmount = v) } },
-                    knobSize = 22.dp,
+                    knobSize = 21.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "ch${channel.id}_deesser"
                 )
@@ -224,7 +208,7 @@ fun VocalChannelStrip(
                     capColor = KnobPurple,
                     valueFormatter = { v -> "${(v * 100).roundToInt()}%" },
                     onValueChange = { v -> onUpdate { it.copy(reverbSend = v) } },
-                    knobSize = 23.dp,
+                    knobSize = 21.dp,
                     glowRing = true,
                     modifier = Modifier.weight(1f),
                     testTag = "ch${channel.id}_reverb"
@@ -237,31 +221,52 @@ fun VocalChannelStrip(
                     capColor = LedPurple,
                     valueFormatter = { v -> "${(v * 100).roundToInt()}%" },
                     onValueChange = { v -> onUpdate { it.copy(echoSend = v) } },
-                    knobSize = 23.dp,
+                    knobSize = 21.dp,
                     glowRing = true,
                     modifier = Modifier.weight(1f),
                     testTag = "ch${channel.id}_echo"
                 )
             }
 
-            // PAN L/R
-            RotaryKnob(
-                label = "PAN",
-                value = channel.pan,
-                range = -1f..1f,
-                defaultValue = 0f,
-                capColor = KnobSilver,
-                valueFormatter = { v ->
-                    when {
-                        v < -0.08f -> "L${(-v * 50).roundToInt()}"
-                        v > 0.08f -> "R${(v * 50).roundToInt()}"
-                        else -> "C"
+            // Channel 1 Sidechain Key Send + SC ON button
+            if (channel.id == 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        LedDot(isOn = sidechainActive, onColor = KnobCyan, label = "KEY", size = 4.5.dp)
+                        RotaryKnob(
+                            label = "SC",
+                            value = channel.sidechainAmount,
+                            range = 0f..1f,
+                            defaultValue = 0.55f,
+                            capColor = KnobCyan,
+                            valueFormatter = { v -> "${(v * 100).roundToInt()}%" },
+                            onValueChange = { v -> onUpdate { it.copy(sidechainAmount = v) } },
+                            knobSize = 20.dp,
+                            glowRing = channel.sidechainEnabled,
+                            testTag = "ch1_sidechain_knob"
+                        )
                     }
-                },
-                onValueChange = { v -> onUpdate { it.copy(pan = v) } },
-                knobSize = 22.dp,
-                testTag = "ch${channel.id}_pan"
-            )
+                    HardwareLedButton(
+                        label = "SC ON",
+                        active = channel.sidechainEnabled,
+                        activeColor = LedBlue,
+                        onClick = { onUpdate { it.copy(sidechainEnabled = !it.sidechainEnabled) } },
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(top = 8.dp),
+                        height = 22.dp,
+                        fontSizeSp = 6.4f,
+                        testTag = "ch1_sc_on_button"
+                    )
+                }
+            }
         }
 
         // Pinned Lower Bank: MUTE / SOLO + Fader & VU Meter
@@ -283,7 +288,9 @@ fun VocalChannelStrip(
 fun YoutubeChannelStrip(
     channel: ChannelState,
     meterLevel: Float,
+    duckingDb: Float,
     captureStatus: CaptureStatus,
+    onOpenEq: () -> Unit,
     onCaptureYoutube: () -> Unit,
     onPickBackingTrack: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit,
@@ -314,7 +321,7 @@ fun YoutubeChannelStrip(
                 .weight(0.58f)
                 .fillMaxWidth()
                 .verticalScroll(rackScroll)
-                .padding(vertical = 3.dp)
+                .padding(vertical = 2.dp)
         ) {
             HardwareLedButton(
                 label = if (captureStatus.isSystemAudioCapturing) "CAPTURING" else "CAPTURE YT",
@@ -322,8 +329,8 @@ fun YoutubeChannelStrip(
                 activeColor = LedRed,
                 onClick = onCaptureYoutube,
                 modifier = Modifier.fillMaxWidth(),
-                height = 26.dp,
-                fontSizeSp = 6.8f,
+                height = 24.dp,
+                fontSizeSp = 6.6f,
                 testTag = "capture_youtube_button"
             )
 
@@ -333,13 +340,12 @@ fun YoutubeChannelStrip(
                 activeColor = LedAmber,
                 onClick = onPickBackingTrack,
                 modifier = Modifier.fillMaxWidth(),
-                height = 20.dp,
-                fontSizeSp = 6.8f,
+                height = 19.dp,
+                fontSizeSp = 6.6f,
                 testTag = "load_track_button"
             )
 
-            Spacer(Modifier.height(2.dp))
-
+            // GAIN + SIDECHAIN knob side-by-side
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -352,53 +358,46 @@ fun YoutubeChannelStrip(
                     capColor = KnobRed,
                     valueFormatter = { v -> "${((v - 1f) * 18f).roundToInt()}dB" },
                     onValueChange = { v -> onUpdate { it.copy(gain = v) } },
-                    knobSize = 24.dp,
+                    knobSize = 22.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "ch3_gain"
                 )
                 RotaryKnob(
-                    label = "HIGH",
-                    value = channel.eqHigh,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobBlue,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqHigh = v) } },
-                    knobSize = 24.dp,
+                    label = "SC DUCK",
+                    value = channel.sidechainAmount,
+                    range = 0f..1f,
+                    defaultValue = 0.60f,
+                    capColor = KnobCyan,
+                    valueFormatter = { v ->
+                        if (duckingDb > 0.3f) String.format("-%.1f", duckingDb)
+                        else "${(v * 100).roundToInt()}%"
+                    },
+                    onValueChange = { v -> onUpdate { it.copy(sidechainAmount = v) } },
+                    knobSize = 22.dp,
+                    glowRing = channel.sidechainEnabled,
                     modifier = Modifier.weight(1f),
-                    testTag = "ch3_high"
+                    testTag = "ch3_sidechain_knob"
                 )
             }
 
-            Row(
+            HardwareLedButton(
+                label = "SC ON",
+                active = channel.sidechainEnabled,
+                activeColor = LedBlue,
+                onClick = { onUpdate { it.copy(sidechainEnabled = !it.sidechainEnabled) } },
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                RotaryKnob(
-                    label = "MID",
-                    value = channel.eqMid,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobYellow,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqMid = v) } },
-                    knobSize = 24.dp,
-                    modifier = Modifier.weight(1f),
-                    testTag = "ch3_mid"
-                )
-                RotaryKnob(
-                    label = "LOW",
-                    value = channel.eqLow,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobGreen,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqLow = v) } },
-                    knobSize = 24.dp,
-                    modifier = Modifier.weight(1f),
-                    testTag = "ch3_low"
-                )
-            }
+                height = 20.dp,
+                fontSizeSp = 6.8f,
+                testTag = "ch3_sc_on_button"
+            )
+
+            // 7-Band Graphic Equalizer Card for Channel 3
+            MiniSevenBandEqButton(
+                eqBands = channel.eqBands,
+                accentColor = LedRed,
+                onClick = onOpenEq,
+                testTag = "ch3_7eq_button"
+            )
         }
 
         ChannelBottomBank(
@@ -421,6 +420,7 @@ fun SubMixChannelStrip(
     meterLevel: Float,
     grLevel: Float,
     duckingDb: Float,
+    onOpenEq: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -444,7 +444,7 @@ fun SubMixChannelStrip(
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier
                 .weight(0.58f)
                 .fillMaxWidth()
@@ -453,7 +453,8 @@ fun SubMixChannelStrip(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.Bottom
             ) {
                 RotaryKnob(
                     label = "GAIN",
@@ -463,68 +464,36 @@ fun SubMixChannelStrip(
                     capColor = KnobRed,
                     valueFormatter = { v -> "${((v - 1f) * 18f).roundToInt()}dB" },
                     onValueChange = { v -> onUpdate { it.copy(gain = v) } },
-                    knobSize = 23.dp,
+                    knobSize = 22.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "ch4_gain"
                 )
-                RotaryKnob(
-                    label = "HIGH",
-                    value = channel.eqHigh,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobBlue,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqHigh = v) } },
-                    knobSize = 23.dp,
-                    modifier = Modifier.weight(1f),
-                    testTag = "ch4_high"
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    LedDot(isOn = grLevel > 0.06f, onColor = LedAmber, label = "GR", size = 5.dp)
+                    RotaryKnob(
+                        label = "COMP",
+                        value = channel.compAmount,
+                        range = 0f..1f,
+                        defaultValue = 0.35f,
+                        capColor = KnobSilver,
+                        valueFormatter = { v -> "${(v * 100).roundToInt()}%" },
+                        onValueChange = { v -> onUpdate { it.copy(compAmount = v) } },
+                        knobSize = 22.dp,
+                        testTag = "ch4_comp"
+                    )
+                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                RotaryKnob(
-                    label = "MID",
-                    value = channel.eqMid,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobYellow,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqMid = v) } },
-                    knobSize = 23.dp,
-                    modifier = Modifier.weight(1f),
-                    testTag = "ch4_mid"
-                )
-                RotaryKnob(
-                    label = "LOW",
-                    value = channel.eqLow,
-                    range = -12f..12f,
-                    defaultValue = 0f,
-                    capColor = KnobGreen,
-                    valueFormatter = { v -> String.format("%+.0f", v) },
-                    onValueChange = { v -> onUpdate { it.copy(eqLow = v) } },
-                    knobSize = 23.dp,
-                    modifier = Modifier.weight(1f),
-                    testTag = "ch4_low"
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                LedDot(isOn = grLevel > 0.06f, onColor = LedAmber, label = "GR", size = 5.dp)
-                RotaryKnob(
-                    label = "COMP",
-                    value = channel.compAmount,
-                    range = 0f..1f,
-                    defaultValue = 0.35f,
-                    capColor = KnobSilver,
-                    valueFormatter = { v -> "${(v * 100).roundToInt()}%" },
-                    onValueChange = { v -> onUpdate { it.copy(compAmount = v) } },
-                    knobSize = 24.dp,
-                    testTag = "ch4_comp"
-                )
-            }
+            // 7-Band Graphic Equalizer Card for Sub-Mix Bus (CH 4)
+            MiniSevenBandEqButton(
+                eqBands = channel.eqBands,
+                accentColor = KnobCyan,
+                onClick = onOpenEq,
+                testTag = "ch4_7eq_button"
+            )
 
             // Large metallic SIDECHAIN knob + blue illuminated SC ON button
             RotaryKnob(

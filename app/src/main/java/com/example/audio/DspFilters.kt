@@ -176,6 +176,71 @@ class ThreeBandEq(private val sampleRate: Float = 48000f) {
 }
 
 /**
+ * 7-Band Studio Equalizer (63Hz, 160Hz, 400Hz, 1kHz, 2.5kHz, 6.3kHz, 12kHz).
+ * Zero allocations during process(), only updates biquad coefficients when band dB changes.
+ */
+class SevenBandEq(sampleRate: Float = 48000f) {
+    private val band0 = BiquadFilter(sampleRate) // 63 Hz Low Shelf
+    private val band1 = BiquadFilter(sampleRate) // 160 Hz Peaking
+    private val band2 = BiquadFilter(sampleRate) // 400 Hz Peaking
+    private val band3 = BiquadFilter(sampleRate) // 1.0 kHz Peaking
+    private val band4 = BiquadFilter(sampleRate) // 2.5 kHz Peaking
+    private val band5 = BiquadFilter(sampleRate) // 6.3 kHz Peaking
+    private val band6 = BiquadFilter(sampleRate) // 12.0 kHz High Shelf
+
+    private val lastBands = FloatArray(7) { Float.NaN }
+
+    fun update(bands: List<Float>) {
+        val b0 = (bands.getOrElse(0) { 0f }).coerceIn(-12f, 12f)
+        val b1 = (bands.getOrElse(1) { 0f }).coerceIn(-12f, 12f)
+        val b2 = (bands.getOrElse(2) { 0f }).coerceIn(-12f, 12f)
+        val b3 = (bands.getOrElse(3) { 0f }).coerceIn(-12f, 12f)
+        val b4 = (bands.getOrElse(4) { 0f }).coerceIn(-12f, 12f)
+        val b5 = (bands.getOrElse(5) { 0f }).coerceIn(-12f, 12f)
+        val b6 = (bands.getOrElse(6) { 0f }).coerceIn(-12f, 12f)
+
+        if (b0 != lastBands[0]) {
+            band0.setLowShelf(63f, b0)
+            lastBands[0] = b0
+        }
+        if (b1 != lastBands[1]) {
+            band1.setPeaking(160f, b1, 1.35f)
+            lastBands[1] = b1
+        }
+        if (b2 != lastBands[2]) {
+            band2.setPeaking(400f, b2, 1.35f)
+            lastBands[2] = b2
+        }
+        if (b3 != lastBands[3]) {
+            band3.setPeaking(1000f, b3, 1.35f)
+            lastBands[3] = b3
+        }
+        if (b4 != lastBands[4]) {
+            band4.setPeaking(2500f, b4, 1.35f)
+            lastBands[4] = b4
+        }
+        if (b5 != lastBands[5]) {
+            band5.setPeaking(6300f, b5, 1.35f)
+            lastBands[5] = b5
+        }
+        if (b6 != lastBands[6]) {
+            band6.setHighShelf(12000f, b6)
+            lastBands[6] = b6
+        }
+    }
+
+    fun process(sample: Float): Float {
+        var s = band0.process(sample)
+        s = band1.process(s)
+        s = band2.process(s)
+        s = band3.process(s)
+        s = band4.process(s)
+        s = band5.process(s)
+        return band6.process(s)
+    }
+}
+
+/**
  * Broadcast-grade vocal clarity chain:
  * - Permanent 30Hz subsonic DC blocker (prevents low-end headroom waste)
  * - Gentle 250Hz (-2.0dB) mud cleanup

@@ -572,3 +572,105 @@ fun DirectMonitorToggleSwitch(
         )
     }
 }
+
+@Composable
+fun MiniSevenBandEqButton(
+    eqBands: List<Float>,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = ""
+) {
+    val bandColors = listOf(
+        Color(0xFFE53935),
+        Color(0xFFFFAB00),
+        Color(0xFFFDD835),
+        Color(0xFF43A047),
+        Color(0xFF00ACC1),
+        Color(0xFF1E88E5),
+        Color(0xFFAB47BC)
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 46.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF0B0E13), Color(0xFF121720)))
+            )
+            .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "7-EQ",
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 6.8.sp,
+                color = accentColor
+            )
+            Text(
+                text = "EDIT",
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 5.8.sp,
+                color = SilkScreenMuted
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+        ) {
+            val midY = size.height / 2f
+            drawLine(
+                color = Color(0xFF2B323D),
+                start = Offset(0f, midY),
+                end = Offset(size.width, midY),
+                strokeWidth = 1.dp.toPx()
+            )
+            val count = 7
+            val slotW = size.width / count
+            val barW = (slotW * 0.58f).coerceAtLeast(2.dp.toPx())
+            for (i in 0 until count) {
+                val db = eqBands.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
+                val cx = slotW * i + slotW * 0.5f
+                val left = cx - barW * 0.5f
+                val norm = db / 12f
+                val barTop: Float
+                val barH: Float
+                if (norm >= 0f) {
+                    val h = (norm * (midY - 2.dp.toPx())).coerceAtLeast(2.dp.toPx())
+                    barTop = midY - h
+                    barH = h
+                } else {
+                    val h = (-norm * (midY - 2.dp.toPx())).coerceAtLeast(2.dp.toPx())
+                    barTop = midY
+                    barH = h
+                }
+                // Dim recessed slot
+                drawRoundRect(
+                    color = Color(0xFF1A2029),
+                    topLeft = Offset(left, 1.dp.toPx()),
+                    size = Size(barW, size.height - 2.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx())
+                )
+                // Active glowing EQ band bar
+                drawRoundRect(
+                    color = bandColors[i],
+                    topLeft = Offset(left, barTop),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(1.5.dp.toPx())
+                )
+            }
+        }
+    }
+}

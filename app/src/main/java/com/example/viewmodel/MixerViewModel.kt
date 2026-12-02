@@ -32,6 +32,7 @@ data class MixerUiState(
     val master: MasterState,
     val recording: RecordingState = RecordingState(),
     val showPresetsModal: Boolean = false,
+    val activeEqChannelId: Int? = null,
     val showFloatingOverlay: Boolean = false,
     val isInPipMode: Boolean = false,
     val micPermissionGranted: Boolean = false,
@@ -190,6 +191,44 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePresetsModal(show: Boolean) {
         _uiState.update { it.copy(showPresetsModal = show) }
+    }
+
+    fun openEqModal(channelId: Int?) {
+        _uiState.update { it.copy(activeEqChannelId = channelId) }
+    }
+
+    fun updateChannelEqBand(channelId: Int, bandIndex: Int, valueDb: Float) {
+        val clamped = valueDb.coerceIn(-12f, 12f)
+        val transform: (ChannelState) -> ChannelState = { ch ->
+            val updated = ch.eqBands.toMutableList()
+            while (updated.size < 7) updated.add(0f)
+            if (bandIndex in 0..6) updated[bandIndex] = clamped
+            ch.copy(
+                eqBands = updated,
+                eqLow = updated[0],
+                eqMid = updated[3],
+                eqHigh = updated[6]
+            )
+        }
+        when (channelId) {
+            1 -> updateChannel1(transform)
+            2 -> updateChannel2(transform)
+            3 -> updateChannel3(transform)
+            4 -> updateChannel4(transform)
+        }
+    }
+
+    fun resetChannelEqFlat(channelId: Int) {
+        val flat = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f)
+        val transform: (ChannelState) -> ChannelState = { ch ->
+            ch.copy(eqBands = flat, eqLow = 0f, eqMid = 0f, eqHigh = 0f)
+        }
+        when (channelId) {
+            1 -> updateChannel1(transform)
+            2 -> updateChannel2(transform)
+            3 -> updateChannel3(transform)
+            4 -> updateChannel4(transform)
+        }
     }
 
     fun toggleFloatingOverlay(show: Boolean? = null) {

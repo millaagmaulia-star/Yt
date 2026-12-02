@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -27,11 +28,18 @@ import com.example.viewmodel.MixerViewModel
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MixerViewModel by viewModels()
+    private var pendingYoutubeCapture = false
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onMicPermissionResult(granted)
+        if (granted && pendingYoutubeCapture) {
+            pendingYoutubeCapture = false
+            launchSystemAudioCapture()
+        } else {
+            pendingYoutubeCapture = false
+        }
     }
 
     private val mediaProjectionLauncher = registerForActivityResult(
@@ -110,8 +118,23 @@ class MainActivity : ComponentActivity() {
             viewModel.showBanner("System audio capture requires Android 10+. Use LOAD MP3 for backing tracks.")
             return
         }
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            pendingYoutubeCapture = true
+            viewModel.showBanner("Izinkan mikrofon terlebih dahulu agar tangkapan audio YouTube aktif")
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            mgr.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mgr.createScreenCaptureIntent()
+        }
+        mediaProjectionLauncher.launch(intent)
     }
 
     private fun enterMixerPictureInPicture() {

@@ -4,6 +4,7 @@ import com.example.audio.AnalogTubeWarmth
 import com.example.audio.BiquadFilter
 import com.example.audio.DynamicDeEsser
 import com.example.audio.NoiseGate
+import com.example.audio.SevenBandEq
 import com.example.audio.StudioCompressor
 import com.example.audio.StudioFxBus
 import com.example.audio.ThreeBandEq
@@ -103,5 +104,26 @@ class MixerDspUnitTest {
         assertEquals(0f, recovered, 0.0001f)
         val next = filter.process(0.25f)
         assertTrue(next.isFinite())
+    }
+
+    @Test
+    fun sevenBandEqBoostsAndCutsBandsWithoutNaN() {
+        val eqFlat = SevenBandEq(48000f).apply { update(listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f)) }
+        val eqBoosted = SevenBandEq(48000f).apply { update(listOf(-6f, -3f, 0f, 6f, 4f, 3f, 5f)) }
+
+        var flatEnergy = 0.0
+        var boostedEnergy = 0.0
+        for (i in 0 until 2400) {
+            // 1kHz test sine wave (matches band 3 = 1kHz +6dB boost)
+            val s = 0.2f * kotlin.math.sin(2.0 * Math.PI * 1000.0 * i / 48000.0).toFloat()
+            val yFlat = eqFlat.process(s)
+            val yBoost = eqBoosted.process(s)
+            assertTrue(yFlat.isFinite() && yBoost.isFinite())
+            if (i > 400) {
+                flatEnergy += yFlat * yFlat
+                boostedEnergy += yBoost * yBoost
+            }
+        }
+        assertTrue("Expected 1kHz +6dB boost ($boostedEnergy) > flat ($flatEnergy)", boostedEnergy > flatEnergy * 2.0)
     }
 }

@@ -196,14 +196,15 @@ class MixLiveAudioEngine(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun startSystemAudioCapture(projection: MediaProjection): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        stopSystemAudioCapture()
+        // Preserve MediaCaptureForegroundService when starting/replacing projection
+        stopSystemAudioCapture(stopService = false)
         backingTrackDecoder.stop()
 
         return synchronized(sysCaptureLock) {
             try {
                 val callback = object : MediaProjection.Callback() {
                     override fun onStop() {
-                        stopSystemAudioCapture()
+                        stopSystemAudioCapture(stopService = true)
                     }
                 }
                 projection.registerCallback(callback, mainHandler)
@@ -222,7 +223,7 @@ class MixLiveAudioEngine(private val context: Context) {
                     sampleRate,
                     AudioFormat.CHANNEL_IN_STEREO,
                     AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(framesPerBlock * 4 * 2)
+                ).coerceAtLeast(sampleRate / 10 * 4) // ~100ms stereo capture buffer prevents burst drops
 
                 val record = AudioRecord.Builder()
                     .setAudioFormat(
@@ -250,19 +251,19 @@ class MixLiveAudioEngine(private val context: Context) {
                 )
                 true
             } catch (_: Exception) {
-                stopSystemAudioCaptureLocked()
+                stopSystemAudioCaptureLocked(stopService = true)
                 false
             }
         }
     }
 
-    fun stopSystemAudioCapture() {
+    fun stopSystemAudioCapture(stopService: Boolean = true) {
         synchronized(sysCaptureLock) {
-            stopSystemAudioCaptureLocked()
+            stopSystemAudioCaptureLocked(stopService = stopService)
         }
     }
 
-    private fun stopSystemAudioCaptureLocked() {
+    private fun stopSystemAudioCaptureLocked(stopService: Boolean) {
         try {
             systemCaptureRecord?.stop()
         } catch (_: Exception) {
@@ -289,9 +290,11 @@ class MixLiveAudioEngine(private val context: Context) {
             } catch (_: Exception) {
             }
         }
-        try {
-            context.stopService(Intent(context, MediaCaptureForegroundService::class.java))
-        } catch (_: Exception) {
+        if (stopService) {
+            try {
+                context.stopService(Intent(context, MediaCaptureForegroundService::class.java))
+            } catch (_: Exception) {
+            }
         }
         if (_captureStatus.value.isSystemAudioCapturing) {
             _captureStatus.value = CaptureStatus()
@@ -423,34 +426,40 @@ class MixLiveAudioEngine(private val context: Context) {
         var monitorTrack = createMonitorAudioTrack()
 
         val micShortBuf = ShortArray(framesPerBlock * 2)
-        val sysShortBuf = ShortArray(framesPerBlock * 2)
+        val sysDrainChunkFrames = 512
+        val sysShortBuf = ShortArray(sysDrainChunkFrames * 2)
+        val sysRingCapacityFrames = 4096
+        val sysRingBuf = ShortArray(sysRingCapacityFrames * 2)
+        var sysRingReadFrame = 0
+        var sysRingWriteFrame = 0
+        var sysRingFrames = 0
         val outShortBuf = ShortArray(framesPerBlock * 2)
 
-        // Channel 1 DSP chain (with broadcast vocal clarity sculpting)
+        // Channel 1 DSP chain (7-Band EQ + broadcast vocal clarity sculpting)
         val ch1Hpf = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(80f, 0.707f) }
         val ch1Gate = NoiseGate(sampleRate.toFloat())
         val ch1Sculpt = VocalClaritySculpt(sampleRate.toFloat())
-        val ch1Eq = ThreeBandEq(sampleRate.toFloat())
+        val ch1Eq = SevenBandEq(sampleRate.toFloat())
         val ch1DeEsser = DynamicDeEsser(sampleRate.toFloat())
         val ch1Comp = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 5f, releaseMs = 80f)
 
-        // Channel 2 DSP chain (with broadcast vocal clarity sculpting)
+        // Channel 2 DSP chain (7-Band EQ + broadcast vocal clarity sculpting)
         val ch2Hpf = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(80f, 0.707f) }
         val ch2Gate = NoiseGate(sampleRate.toFloat())
         val ch2Sculpt = VocalClaritySculpt(sampleRate.toFloat())
-        val ch2Eq = ThreeBandEq(sampleRate.toFloat())
+        val ch2Eq = SevenBandEq(sampleRate.toFloat())
         val ch2DeEsser = DynamicDeEsser(sampleRate.toFloat())
         val ch2Comp = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 5f, releaseMs = 80f)
 
-        // Channel 3 DSP chain (Stereo EQ)
-        val ch3EqL = ThreeBandEq(sampleRate.toFloat())
-        val ch3EqR = ThreeBandEq(sampleRate.toFloat())
+        // Channel 3 DSP chain (Stereo 7-Band EQ)
+        val ch3EqL = SevenBandEq(sampleRate.toFloat())
+        val ch3EqR = SevenBandEq(sampleRate.toFloat())
 
-        // Channel 4 Sub-Mix Bus DSP chain (300Hz -3dB boxiness cut + 3-band EQ + Bus Comp)
+        // Channel 4 Sub-Mix Bus DSP chain (300Hz -3dB boxiness cut + Stereo 7-Band EQ + Bus Comp)
         val ch4BoxCutL = BiquadFilter(sampleRate.toFloat()).apply { setPeaking(300f, -3f, 1.5f) }
         val ch4BoxCutR = BiquadFilter(sampleRate.toFloat()).apply { setPeaking(300f, -3f, 1.5f) }
-        val ch4EqL = ThreeBandEq(sampleRate.toFloat())
-        val ch4EqR = ThreeBandEq(sampleRate.toFloat())
+        val ch4EqL = SevenBandEq(sampleRate.toFloat())
+        val ch4EqR = SevenBandEq(sampleRate.toFloat())
         val ch4Comp = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 8f, releaseMs = 110f)
 
         // True-Stereo Wide FX Bus & Master Warmth + Stereo-Linked Master Brickwall Limiter
@@ -542,12 +551,12 @@ class MixLiveAudioEngine(private val context: Context) {
                     }
                 }
 
-                ch1Eq.update(c1.eqLow, c1.eqMid, c1.eqHigh)
-                ch2Eq.update(c2.eqLow, c2.eqMid, c2.eqHigh)
-                ch3EqL.update(c3.eqLow, c3.eqMid, c3.eqHigh)
-                ch3EqR.update(c3.eqLow, c3.eqMid, c3.eqHigh)
-                ch4EqL.update(c4.eqLow, c4.eqMid, c4.eqHigh)
-                ch4EqR.update(c4.eqLow, c4.eqMid, c4.eqHigh)
+                ch1Eq.update(c1.eqBands)
+                ch2Eq.update(c2.eqBands)
+                ch3EqL.update(c3.eqBands)
+                ch3EqR.update(c3.eqBands)
+                ch4EqL.update(c4.eqBands)
+                ch4EqR.update(c4.eqBands)
 
                 val anySolo = c1.solo || c2.solo || c3.solo || c4.solo
                 val ch1Audible = !c1.mute && (!anySolo || c1.solo)
@@ -600,28 +609,54 @@ class MixLiveAudioEngine(private val context: Context) {
                 }
 
                 var hasSysAudio = false
-                var sysSamplesRead = 0
                 var sysCaptureFailed = false
                 synchronized(sysCaptureLock) {
                     val sysRec = systemCaptureRecord
                     if (sysRec != null) {
                         hasSysAudio = true
                         try {
-                            val readCount = sysRec.read(sysShortBuf, 0, framesPerBlock * 2, AudioRecord.READ_NON_BLOCKING)
-                            if (readCount < 0) {
-                                sysCaptureFailed = true
-                            } else {
-                                sysSamplesRead = readCount
+                            // Drain bursts into jitter ring buffer so YouTube audio enters Channel 3 gaplessly
+                            var reads = 0
+                            while (reads < 4 && sysRingFrames < sysRingCapacityFrames - sysDrainChunkFrames) {
+                                val readShorts = sysRec.read(sysShortBuf, 0, sysDrainChunkFrames * 2, AudioRecord.READ_NON_BLOCKING)
+                                if (readShorts < 0) {
+                                    sysCaptureFailed = true
+                                    break
+                                } else if (readShorts == 0) {
+                                    break
+                                } else {
+                                    val framesRead = readShorts / 2
+                                    for (f in 0 until framesRead) {
+                                        val wIdx = sysRingWriteFrame * 2
+                                        sysRingBuf[wIdx] = sysShortBuf[f * 2]
+                                        sysRingBuf[wIdx + 1] = sysShortBuf[f * 2 + 1]
+                                        sysRingWriteFrame = (sysRingWriteFrame + 1) % sysRingCapacityFrames
+                                        sysRingFrames++
+                                    }
+                                }
+                                reads++
+                            }
+                            // Trim excess backlog if capture clock runs slightly faster than mic clock
+                            if (sysRingFrames > 2048) {
+                                val skip = sysRingFrames - 512
+                                sysRingReadFrame = (sysRingReadFrame + skip) % sysRingCapacityFrames
+                                sysRingFrames -= skip
                             }
                         } catch (_: Exception) {
                             sysCaptureFailed = true
                         }
+                    } else {
+                        sysRingReadFrame = 0
+                        sysRingWriteFrame = 0
+                        sysRingFrames = 0
                     }
                 }
                 if (sysCaptureFailed) {
                     stopSystemAudioCapture()
                     hasSysAudio = false
-                    sysSamplesRead = 0
+                    sysRingReadFrame = 0
+                    sysRingWriteFrame = 0
+                    sysRingFrames = 0
                 }
 
                 var blockPeak1 = 0f
@@ -631,6 +666,7 @@ class MixLiveAudioEngine(private val context: Context) {
                 var blockPeakML = 0f
                 var blockPeakMR = 0f
                 var blockDuckDb = 0f
+                var ch1ScActiveBlock = false
 
                 for (i in 0 until framesPerBlock) {
                     val rawL: Float
@@ -652,7 +688,7 @@ class MixLiveAudioEngine(private val context: Context) {
                         rawR = 0f
                     }
 
-                    // Channel 1: Karaoke Vocal (clear centered presence)
+                    // Channel 1: Karaoke Vocal (clear centered presence + 7-band EQ)
                     var s1 = rawL * c1.gain
                     if (c1.hpfEnabled) s1 = ch1Hpf.process(s1)
                     s1 = ch1Gate.process(s1, c1.noiseGateEnabled)
@@ -663,7 +699,7 @@ class MixLiveAudioEngine(private val context: Context) {
                     val post1 = if (ch1Audible) s1 * fader1 else 0f
                     blockPeak1 = max(blockPeak1, abs(post1))
 
-                    // Channel 2: Ngobrol Vocal (clear centered presence)
+                    // Channel 2: Ngobrol Vocal (clear centered presence + 7-band EQ)
                     var s2 = rawR * c2.gain
                     if (c2.hpfEnabled) s2 = ch2Hpf.process(s2)
                     s2 = ch2Gate.process(s2, c2.noiseGateEnabled)
@@ -674,20 +710,31 @@ class MixLiveAudioEngine(private val context: Context) {
                     val post2 = if (ch2Audible) s2 * fader2 else 0f
                     blockPeak2 = max(blockPeak2, abs(post2))
 
-                    // Sidechain vocal detector
-                    val vocalKey = max(abs(post1), abs(post2))
+                    // Sidechain vocal key detector (driven by Ch 1 Sidechain Key Send + Ch 2)
+                    val ch1Key = if (c1.sidechainEnabled) {
+                        abs(post1) * (0.4f + c1.sidechainAmount * 1.2f)
+                    } else {
+                        0f
+                    }
+                    if (ch1Key > 0.03f) {
+                        ch1ScActiveBlock = true
+                    }
+                    val vocalKey = max(ch1Key, abs(post2))
                     vocalSidechainEnv = if (vocalKey > vocalSidechainEnv) {
                         scAttack * vocalSidechainEnv + (1f - scAttack) * vocalKey
                     } else {
                         scRelease * vocalSidechainEnv + (1f - scRelease) * vocalKey
                     }
 
-                    // Channel 3: YouTube / Backing Track
+                    // Channel 3: YouTube / Backing Track (7-band EQ + Ch 3/Ch 4 Sidechain Ducking)
                     var s3L = 0f
                     var s3R = 0f
-                    if (hasSysAudio && (i * 2 + 1) < sysSamplesRead) {
-                        s3L = sysShortBuf[i * 2] / 32768f
-                        s3R = sysShortBuf[i * 2 + 1] / 32768f
+                    if (hasSysAudio && sysRingFrames > 0) {
+                        val rIdx = sysRingReadFrame * 2
+                        s3L = sysRingBuf[rIdx] / 32768f
+                        s3R = sysRingBuf[rIdx + 1] / 32768f
+                        sysRingReadFrame = (sysRingReadFrame + 1) % sysRingCapacityFrames
+                        sysRingFrames--
                     } else if (backingTrackDecoder.isPlaying && backingTrackDecoder.readStereoFrame()) {
                         s3L = backingTrackDecoder.outLeft
                         s3R = backingTrackDecoder.outRight
@@ -695,10 +742,12 @@ class MixLiveAudioEngine(private val context: Context) {
                     s3L = ch3EqL.process(s3L * c3.gain)
                     s3R = ch3EqR.process(s3R * c3.gain)
 
-                    val duckGain = if (c4.sidechainEnabled && c4.sidechainAmount > 0.02f) {
+                    val effectiveScAmount = (c3.sidechainAmount * (0.55f + c4.sidechainAmount * 0.75f)).coerceIn(0f, 1f)
+                    val duckActive = c3.sidechainEnabled && c4.sidechainEnabled && effectiveScAmount > 0.02f
+                    val duckGain = if (duckActive) {
                         val threshold = 0.04f
                         val over = max(0f, vocalSidechainEnv - threshold)
-                        val reduction = (over * 4.5f * c4.sidechainAmount).coerceIn(0f, 0.82f)
+                        val reduction = (over * 4.5f * effectiveScAmount).coerceIn(0f, 0.82f)
                         val g = 1f - reduction
                         if (g < 0.99f) {
                             blockDuckDb = max(blockDuckDb, -20f * (ln(max(g, 0.05f)) / ln(10f)))
@@ -814,6 +863,7 @@ class MixLiveAudioEngine(private val context: Context) {
                         ch1Gr = ch1Comp.lastGainReductionNorm,
                         ch2Gr = ch2Comp.lastGainReductionNorm,
                         ch4Gr = ch4Comp.lastGainReductionNorm,
+                        ch1SidechainActive = ch1ScActiveBlock,
                         masterLeftLevel = meterMasterL,
                         masterRightLevel = meterMasterR,
                         limiterActive = masterLimiter.isCompressing,
@@ -823,7 +873,8 @@ class MixLiveAudioEngine(private val context: Context) {
 
                 if (micRecord == null) {
                     try {
-                        Thread.sleep(5)
+                        // ~2.66ms block interval matching 128 frames @ 48kHz when mic is absent
+                        Thread.sleep(2, 660_000)
                     } catch (_: InterruptedException) {
                         break
                     }

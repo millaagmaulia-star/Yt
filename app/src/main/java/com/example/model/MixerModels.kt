@@ -7,6 +7,9 @@ enum class ChannelType {
     SUB_MIX_BUS
 }
 
+val EQ_BAND_LABELS = listOf("63", "160", "400", "1K", "2.5K", "6.3K", "12K")
+val EQ_BAND_FULL_LABELS = listOf("63Hz", "160Hz", "400Hz", "1kHz", "2.5kHz", "6.3kHz", "12kHz")
+
 data class ChannelState(
     val id: Int,
     val type: ChannelType,
@@ -14,9 +17,10 @@ data class ChannelState(
     val fullLabel: String,
     val inputLabel: String,
     val gain: Float = 1.0f,           // 0.0f .. 2.0f (1.0f = 0dB)
-    val eqHigh: Float = 0.0f,         // -12f .. +12f dB
-    val eqMid: Float = 0.0f,          // -12f .. +12f dB
-    val eqLow: Float = 0.0f,          // -12f .. +12f dB
+    val eqHigh: Float = 0.0f,         // Legacy/summary high dB
+    val eqMid: Float = 0.0f,          // Legacy/summary mid dB
+    val eqLow: Float = 0.0f,          // Legacy/summary low dB
+    val eqBands: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f), // 7-band EQ: 63, 160, 400, 1k, 2.5k, 6.3k, 12k (-12..+12 dB)
     val noiseGateEnabled: Boolean = false,
     val hpfEnabled: Boolean = true,
     val compAmount: Float = 0.35f,    // 0f .. 1f
@@ -27,14 +31,14 @@ data class ChannelState(
     val mute: Boolean = false,
     val solo: Boolean = false,
     val fader: Float = 0.78f,         // 0f .. 1f (0.78f ~ 0dB)
-    val sidechainAmount: Float = 0.55f, // 0f .. 1f (Ch 4)
-    val sidechainEnabled: Boolean = true // SC ON (Ch 4)
+    val sidechainAmount: Float = 0.55f, // 0f .. 1f (Ch 1 Key Send, Ch 3 Duck Depth, Ch 4 Bus SC)
+    val sidechainEnabled: Boolean = true // SC ON (Ch 1, Ch 3, Ch 4)
 )
 
 data class MasterState(
     val limiterThresholdDb: Float = -0.5f, // -18f .. 0f dB
     val warmthEnabled: Boolean = true,
-    val directMonitorEnabled: Boolean = true,
+    val directMonitorEnabled: Boolean = false,
     val masterFader: Float = 0.82f         // 0f .. 1f
 )
 
@@ -46,6 +50,7 @@ data class MeterState(
     val ch1Gr: Float = 0f,
     val ch2Gr: Float = 0f,
     val ch4Gr: Float = 0f,
+    val ch1SidechainActive: Boolean = false,
     val masterLeftLevel: Float = 0f,
     val masterRightLevel: Float = 0f,
     val limiterActive: Boolean = false,

@@ -36,6 +36,7 @@ import com.example.ui.components.FloatingMiniRackOverlay
 import com.example.ui.components.MasterOutputStrip
 import com.example.ui.components.PipMiniRackScreen
 import com.example.ui.components.PresetsModalDialog
+import com.example.ui.components.SevenBandEqDialog
 import com.example.ui.components.StudioHeader
 import com.example.ui.components.SubMixChannelStrip
 import com.example.ui.components.VocalChannelStrip
@@ -198,6 +199,8 @@ fun MixLiveScreen(
                         channel = uiState.ch1,
                         meterLevel = meterState.ch1Level,
                         grLevel = meterState.ch1Gr,
+                        sidechainActive = meterState.ch1SidechainActive,
+                        onOpenEq = { viewModel.openEqModal(1) },
                         onUpdate = viewModel::updateChannel1,
                         modifier = stripModifier
                     )
@@ -207,6 +210,8 @@ fun MixLiveScreen(
                         channel = uiState.ch2,
                         meterLevel = meterState.ch2Level,
                         grLevel = meterState.ch2Gr,
+                        sidechainActive = false,
+                        onOpenEq = { viewModel.openEqModal(2) },
                         onUpdate = viewModel::updateChannel2,
                         modifier = stripModifier
                     )
@@ -215,7 +220,9 @@ fun MixLiveScreen(
                     YoutubeChannelStrip(
                         channel = uiState.ch3,
                         meterLevel = meterState.ch3Level,
+                        duckingDb = meterState.sidechainDuckingDb,
                         captureStatus = captureStatus,
+                        onOpenEq = { viewModel.openEqModal(3) },
                         onCaptureYoutube = {
                             if (captureStatus.isSystemAudioCapturing) {
                                 viewModel.stopSystemCapture()
@@ -240,6 +247,7 @@ fun MixLiveScreen(
                         meterLevel = meterState.ch4Level,
                         grLevel = meterState.ch4Gr,
                         duckingDb = meterState.sidechainDuckingDb,
+                        onOpenEq = { viewModel.openEqModal(4) },
                         onUpdate = viewModel::updateChannel4,
                         modifier = stripModifier
                     )
@@ -285,6 +293,22 @@ fun MixLiveScreen(
                 onSavePreset = viewModel::saveCustomPreset,
                 onDeletePreset = viewModel::deleteCustomPreset,
                 onDismiss = { viewModel.togglePresetsModal(false) }
+            )
+        }
+
+        // 7-Band Studio Equalizer Rack Modal (CH 1 - CH 4)
+        val eqChId = uiState.activeEqChannelId
+        if (eqChId != null) {
+            SevenBandEqDialog(
+                activeChannelId = eqChId,
+                ch1 = uiState.ch1,
+                ch2 = uiState.ch2,
+                ch3 = uiState.ch3,
+                ch4 = uiState.ch4,
+                onSelectChannel = { id -> viewModel.openEqModal(id) },
+                onBandChange = viewModel::updateChannelEqBand,
+                onResetFlat = viewModel::resetChannelEqFlat,
+                onDismiss = { viewModel.openEqModal(null) }
             )
         }
     }

@@ -26,6 +26,7 @@ class PresetRepository(context: Context) {
             eqHigh = 2.5f,
             eqMid = 1.0f,
             eqLow = -1.5f,
+            eqBands = listOf(-2.0f, -1.0f, -1.5f, 0.5f, 2.0f, 2.5f, 2.0f),
             noiseGateEnabled = true,
             hpfEnabled = true,
             compAmount = 0.45f,
@@ -33,7 +34,9 @@ class PresetRepository(context: Context) {
             echoSend = 0.0f,
             deEsserAmount = 0.38f,
             pan = 0f,
-            fader = 0.80f
+            fader = 0.80f,
+            sidechainAmount = 0.55f,
+            sidechainEnabled = true
         )
         val baseCh2 = ChannelState(
             id = 2,
@@ -45,6 +48,7 @@ class PresetRepository(context: Context) {
             eqHigh = 1.8f,
             eqMid = 1.5f,
             eqLow = -1.0f,
+            eqBands = listOf(-2.0f, -0.5f, -1.0f, 1.5f, 2.0f, 1.5f, 1.0f),
             noiseGateEnabled = true,
             hpfEnabled = true,
             compAmount = 0.40f,
@@ -52,7 +56,9 @@ class PresetRepository(context: Context) {
             echoSend = 0.0f,
             deEsserAmount = 0.35f,
             pan = 0f,
-            fader = 0.78f
+            fader = 0.78f,
+            sidechainAmount = 0.0f,
+            sidechainEnabled = false
         )
         val baseCh3 = ChannelState(
             id = 3,
@@ -64,8 +70,11 @@ class PresetRepository(context: Context) {
             eqHigh = 0.5f,
             eqMid = -0.5f,
             eqLow = 1.5f,
+            eqBands = listOf(1.5f, 1.0f, -0.5f, -0.5f, 0.0f, 0.5f, 1.0f),
             hpfEnabled = false,
-            fader = 0.74f
+            fader = 0.74f,
+            sidechainAmount = 0.60f,
+            sidechainEnabled = true
         )
         val baseCh4 = ChannelState(
             id = 4,
@@ -77,6 +86,7 @@ class PresetRepository(context: Context) {
             eqHigh = 1.0f,
             eqMid = 0.0f,
             eqLow = 1.0f,
+            eqBands = listOf(1.0f, 0.5f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f),
             compAmount = 0.35f,
             fader = 0.80f,
             sidechainAmount = 0.60f,
@@ -85,7 +95,7 @@ class PresetRepository(context: Context) {
         val baseMaster = MasterState(
             limiterThresholdDb = -0.5f,
             warmthEnabled = true,
-            directMonitorEnabled = true,
+            directMonitorEnabled = false,
             masterFader = 0.84f
         )
 
@@ -104,9 +114,19 @@ class PresetRepository(context: Context) {
                 id = "scene_karaoke_live",
                 name = "KARAOKE LIVE",
                 isBuiltIn = true,
-                ch1 = baseCh1.copy(reverbSend = 0.62f, echoSend = 0.44f, eqHigh = 3.5f, compAmount = 0.55f),
+                ch1 = baseCh1.copy(
+                    reverbSend = 0.62f,
+                    echoSend = 0.44f,
+                    compAmount = 0.55f,
+                    eqBands = listOf(-2.0f, -0.5f, -1.0f, 1.0f, 2.5f, 3.5f, 3.0f)
+                ),
                 ch2 = baseCh2.copy(reverbSend = 0.38f, echoSend = 0.25f),
-                ch3 = baseCh3.copy(fader = 0.76f, eqLow = 2.0f),
+                ch3 = baseCh3.copy(
+                    fader = 0.76f,
+                    eqBands = listOf(2.0f, 1.5f, -1.0f, -1.0f, 0.0f, 1.0f, 1.5f),
+                    sidechainAmount = 0.50f,
+                    sidechainEnabled = true
+                ),
                 ch4 = baseCh4.copy(sidechainAmount = 0.50f, sidechainEnabled = true),
                 master = baseMaster.copy(warmthEnabled = true)
             ),
@@ -114,9 +134,25 @@ class PresetRepository(context: Context) {
                 id = "scene_podcast_ngobrol",
                 name = "PODCAST PRO",
                 isBuiltIn = true,
-                ch1 = baseCh1.copy(reverbSend = 0.04f, echoSend = 0f, compAmount = 0.60f, eqMid = 2.2f),
-                ch2 = baseCh2.copy(reverbSend = 0.04f, echoSend = 0f, compAmount = 0.60f, eqMid = 2.2f),
-                ch3 = baseCh3.copy(fader = 0.58f),
+                ch1 = baseCh1.copy(
+                    reverbSend = 0.04f,
+                    echoSend = 0f,
+                    compAmount = 0.60f,
+                    eqBands = listOf(-3.0f, -1.0f, -1.5f, 2.0f, 3.0f, 1.5f, 1.0f),
+                    sidechainAmount = 0.75f,
+                    sidechainEnabled = true
+                ),
+                ch2 = baseCh2.copy(
+                    reverbSend = 0.04f,
+                    echoSend = 0f,
+                    compAmount = 0.60f,
+                    eqBands = listOf(-3.0f, -1.0f, -1.5f, 2.0f, 3.0f, 1.5f, 1.0f)
+                ),
+                ch3 = baseCh3.copy(
+                    fader = 0.58f,
+                    sidechainAmount = 0.85f,
+                    sidechainEnabled = true
+                ),
                 ch4 = baseCh4.copy(sidechainAmount = 0.85f, sidechainEnabled = true),
                 master = baseMaster.copy(warmthEnabled = true, limiterThresholdDb = -1.5f)
             ),
@@ -124,20 +160,47 @@ class PresetRepository(context: Context) {
                 id = "scene_club_warm",
                 name = "WARM PUNCH",
                 isBuiltIn = true,
-                ch1 = baseCh1.copy(eqLow = 2.0f, eqHigh = 2.0f, compAmount = 0.58f),
-                ch2 = baseCh2.copy(eqLow = 2.0f),
-                ch3 = baseCh3.copy(eqLow = 4.5f, eqHigh = 2.0f, fader = 0.82f),
-                ch4 = baseCh4.copy(eqLow = 2.5f, compAmount = 0.50f, sidechainAmount = 0.70f),
+                ch1 = baseCh1.copy(
+                    compAmount = 0.58f,
+                    eqBands = listOf(1.5f, 2.0f, 0.0f, 0.5f, 1.5f, 2.0f, 2.0f)
+                ),
+                ch2 = baseCh2.copy(eqBands = listOf(1.5f, 1.5f, 0.0f, 0.5f, 1.0f, 1.5f, 1.5f)),
+                ch3 = baseCh3.copy(
+                    fader = 0.82f,
+                    eqBands = listOf(4.5f, 3.5f, 0.0f, -0.5f, 1.0f, 2.0f, 2.5f),
+                    sidechainAmount = 0.70f
+                ),
+                ch4 = baseCh4.copy(
+                    compAmount = 0.50f,
+                    eqBands = listOf(2.5f, 2.0f, 0.0f, 0.0f, 1.0f, 1.5f, 2.0f),
+                    sidechainAmount = 0.70f
+                ),
                 master = baseMaster.copy(warmthEnabled = true, limiterThresholdDb = -0.8f)
             ),
             MixerPreset(
                 id = "scene_acoustic_clean",
                 name = "ACOUSTIC FLAT",
                 isBuiltIn = true,
-                ch1 = baseCh1.copy(eqHigh = 1.0f, eqMid = 0f, eqLow = 0f, reverbSend = 0.22f, echoSend = 0.08f, compAmount = 0.25f),
-                ch2 = baseCh2.copy(eqHigh = 0.5f, eqMid = 0f, eqLow = 0f, reverbSend = 0.12f, compAmount = 0.25f),
-                ch3 = baseCh3.copy(eqHigh = 0f, eqMid = 0f, eqLow = 0f),
-                ch4 = baseCh4.copy(eqHigh = 0f, eqMid = 0f, eqLow = 0f, sidechainEnabled = false),
+                ch1 = baseCh1.copy(
+                    eqBands = listOf(0f, 0f, 0f, 0f, 0.5f, 1.0f, 1.0f),
+                    reverbSend = 0.22f,
+                    echoSend = 0.08f,
+                    compAmount = 0.25f,
+                    sidechainEnabled = false
+                ),
+                ch2 = baseCh2.copy(
+                    eqBands = listOf(0f, 0f, 0f, 0f, 0.5f, 0.5f, 0.5f),
+                    reverbSend = 0.12f,
+                    compAmount = 0.25f
+                ),
+                ch3 = baseCh3.copy(
+                    eqBands = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
+                    sidechainEnabled = false
+                ),
+                ch4 = baseCh4.copy(
+                    eqBands = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
+                    sidechainEnabled = false
+                ),
                 master = baseMaster.copy(warmthEnabled = false, limiterThresholdDb = -0.5f)
             )
         )
@@ -216,6 +279,9 @@ class PresetRepository(context: Context) {
         put("eqHigh", c.eqHigh.toDouble())
         put("eqMid", c.eqMid.toDouble())
         put("eqLow", c.eqLow.toDouble())
+        put("eqBands", JSONArray().apply {
+            c.eqBands.take(7).forEach { put(it.toDouble()) }
+        })
         put("noiseGateEnabled", c.noiseGateEnabled)
         put("hpfEnabled", c.hpfEnabled)
         put("compAmount", c.compAmount.toDouble())
@@ -230,24 +296,36 @@ class PresetRepository(context: Context) {
         put("sidechainEnabled", c.sidechainEnabled)
     }
 
-    private fun jsonToChannel(obj: JSONObject, template: ChannelState): ChannelState = template.copy(
-        gain = obj.optDouble("gain", template.gain.toDouble()).toFloat(),
-        eqHigh = obj.optDouble("eqHigh", template.eqHigh.toDouble()).toFloat(),
-        eqMid = obj.optDouble("eqMid", template.eqMid.toDouble()).toFloat(),
-        eqLow = obj.optDouble("eqLow", template.eqLow.toDouble()).toFloat(),
-        noiseGateEnabled = obj.optBoolean("noiseGateEnabled", template.noiseGateEnabled),
-        hpfEnabled = obj.optBoolean("hpfEnabled", template.hpfEnabled),
-        compAmount = obj.optDouble("compAmount", template.compAmount.toDouble()).toFloat(),
-        reverbSend = obj.optDouble("reverbSend", template.reverbSend.toDouble()).toFloat(),
-        echoSend = obj.optDouble("echoSend", template.echoSend.toDouble()).toFloat(),
-        deEsserAmount = obj.optDouble("deEsserAmount", template.deEsserAmount.toDouble()).toFloat(),
-        pan = obj.optDouble("pan", template.pan.toDouble()).toFloat(),
-        mute = obj.optBoolean("mute", template.mute),
-        solo = obj.optBoolean("solo", template.solo),
-        fader = obj.optDouble("fader", template.fader.toDouble()).toFloat(),
-        sidechainAmount = obj.optDouble("sidechainAmount", template.sidechainAmount.toDouble()).toFloat(),
-        sidechainEnabled = obj.optBoolean("sidechainEnabled", template.sidechainEnabled)
-    )
+    private fun jsonToChannel(obj: JSONObject, template: ChannelState): ChannelState {
+        val eqLow = obj.optDouble("eqLow", template.eqLow.toDouble()).toFloat()
+        val eqMid = obj.optDouble("eqMid", template.eqMid.toDouble()).toFloat()
+        val eqHigh = obj.optDouble("eqHigh", template.eqHigh.toDouble()).toFloat()
+        val bandsJson = obj.optJSONArray("eqBands")
+        val bands = if (bandsJson != null && bandsJson.length() == 7) {
+            (0 until 7).map { i -> bandsJson.optDouble(i, 0.0).toFloat().coerceIn(-12f, 12f) }
+        } else {
+            listOf(eqLow, eqLow * 0.6f, eqMid * 0.4f, eqMid, eqMid * 0.5f, eqHigh * 0.7f, eqHigh)
+        }
+        return template.copy(
+            gain = obj.optDouble("gain", template.gain.toDouble()).toFloat(),
+            eqHigh = eqHigh,
+            eqMid = eqMid,
+            eqLow = eqLow,
+            eqBands = bands,
+            noiseGateEnabled = obj.optBoolean("noiseGateEnabled", template.noiseGateEnabled),
+            hpfEnabled = obj.optBoolean("hpfEnabled", template.hpfEnabled),
+            compAmount = obj.optDouble("compAmount", template.compAmount.toDouble()).toFloat(),
+            reverbSend = obj.optDouble("reverbSend", template.reverbSend.toDouble()).toFloat(),
+            echoSend = obj.optDouble("echoSend", template.echoSend.toDouble()).toFloat(),
+            deEsserAmount = obj.optDouble("deEsserAmount", template.deEsserAmount.toDouble()).toFloat(),
+            pan = obj.optDouble("pan", template.pan.toDouble()).toFloat(),
+            mute = obj.optBoolean("mute", template.mute),
+            solo = obj.optBoolean("solo", template.solo),
+            fader = obj.optDouble("fader", template.fader.toDouble()).toFloat(),
+            sidechainAmount = obj.optDouble("sidechainAmount", template.sidechainAmount.toDouble()).toFloat(),
+            sidechainEnabled = obj.optBoolean("sidechainEnabled", template.sidechainEnabled)
+        )
+    }
 
     private fun masterToJson(m: MasterState): JSONObject = JSONObject().apply {
         put("limiterThresholdDb", m.limiterThresholdDb.toDouble())

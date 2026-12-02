@@ -1,0 +1,575 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.ChassisDark
+import com.example.ui.theme.ChassisLight
+import com.example.ui.theme.ChassisMid
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LedOff
+import com.example.ui.theme.SilkScreenMuted
+import com.example.ui.theme.SilkScreenWhite
+import com.example.ui.theme.SpaceGroteskFamily
+import com.example.ui.theme.SteelHighlight
+import com.example.ui.theme.SteelShadow
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+fun Modifier.brushedSteelPanel(
+    topHighlight: Color = SteelHighlight,
+    baseTop: Color = ChassisLight,
+    baseBottom: Color = ChassisDark
+): Modifier = this.drawBehind {
+    drawRect(
+        brush = Brush.verticalGradient(listOf(baseTop, ChassisMid, baseBottom))
+    )
+    // Micro-brushed horizontal metallic grain lines
+    val step = 3.dp.toPx()
+    var y = 0f
+    var idx = 0
+    while (y < size.height) {
+        val alpha = if (idx % 2 == 0) 0.035f else 0.015f
+        drawLine(
+            color = Color.White.copy(alpha = alpha),
+            start = Offset(0f, y),
+            end = Offset(size.width, y),
+            strokeWidth = 1f
+        )
+        y += step
+        idx++
+    }
+    drawLine(
+        color = topHighlight.copy(alpha = 0.6f),
+        start = Offset(0f, 0.5f),
+        end = Offset(size.width, 0.5f),
+        strokeWidth = 1.5f
+    )
+    drawLine(
+        color = SteelShadow,
+        start = Offset(0f, size.height - 0.5f),
+        end = Offset(size.width, size.height - 0.5f),
+        strokeWidth = 2f
+    )
+}
+
+@Composable
+fun RotaryKnob(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    defaultValue: Float,
+    capColor: Color,
+    valueFormatter: (Float) -> String,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    knobSize: Dp = 36.dp,
+    glowRing: Boolean = false,
+    testTag: String = ""
+) {
+    val norm = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+            .pointerInput(range) {
+                detectTapGestures(
+                    onDoubleTap = { latestOnChange(defaultValue) }
+                )
+            }
+            .pointerInput(range) {
+                val span = range.endInclusive - range.start
+                detectVerticalDragGestures { change, dragAmount ->
+                    change.consume()
+                    val delta = (-dragAmount / 180f) * span
+                    val updated = (latestValue + delta).coerceIn(range.start, range.endInclusive)
+                    latestOnChange(updated)
+                }
+            }
+            .padding(vertical = 2.dp)
+    ) {
+        Text(
+            text = label,
+            fontFamily = SpaceGroteskFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.sp,
+            color = SilkScreenMuted,
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Clip
+        )
+        Spacer(Modifier.height(2.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(knobSize + 10.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val outerRadius = (knobSize.toPx() / 2f)
+                val ringRadius = outerRadius + 3.5.dp.toPx()
+
+                // Scale tick dots around 270 deg sweep (-225 deg to +45 deg)
+                val tickCount = 9
+                for (i in 0 until tickCount) {
+                    val t = i / (tickCount - 1f)
+                    val angleDeg = 135f + t * 270f
+                    val rad = (angleDeg * PI / 180.0).toFloat()
+                    val pStart = Offset(
+                        center.x + cos(rad) * (ringRadius - 1.dp.toPx()),
+                        center.y + sin(rad) * (ringRadius - 1.dp.toPx())
+                    )
+                    val pEnd = Offset(
+                        center.x + cos(rad) * (ringRadius + 1.5.dp.toPx()),
+                        center.y + sin(rad) * (ringRadius + 1.5.dp.toPx())
+                    )
+                    val lit = t <= norm + 0.02f
+                    drawLine(
+                        color = if (lit) capColor.copy(alpha = 0.9f) else Color(0xFF333944),
+                        start = pStart,
+                        end = pEnd,
+                        strokeWidth = 1.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Active LED arc if glowing FX/SC knob
+                if (glowRing && norm > 0.01f) {
+                    drawArc(
+                        color = capColor.copy(alpha = 0.45f),
+                        startAngle = 135f,
+                        sweepAngle = 270f * norm,
+                        useCenter = false,
+                        topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
+                        size = Size(ringRadius * 2f, ringRadius * 2f),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+
+                // 3D Drop shadow beneath knob skirt
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.88f), Color.Transparent),
+                        center = Offset(center.x + 1.5.dp.toPx(), center.y + 3.dp.toPx()),
+                        radius = outerRadius + 3.dp.toPx()
+                    ),
+                    radius = outerRadius + 3.dp.toPx(),
+                    center = Offset(center.x + 1.5.dp.toPx(), center.y + 3.dp.toPx())
+                )
+
+                // Machined gunmetal knurled skirt
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFF4F5765), Color(0xFF1D2128), Color(0xFF0A0C0F)),
+                        start = Offset(center.x - outerRadius, center.y - outerRadius),
+                        end = Offset(center.x + outerRadius, center.y + outerRadius)
+                    ),
+                    radius = outerRadius,
+                    center = center
+                )
+
+                // Subtle rim highlight
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.18f),
+                    radius = outerRadius - 0.8.dp.toPx(),
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                // Colored anodized top cap
+                val capRadius = outerRadius * 0.72f
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            capColor.copy(alpha = 0.95f),
+                            capColor.copy(alpha = 0.65f),
+                            Color(0xFF14161A)
+                        ),
+                        start = Offset(center.x - capRadius, center.y - capRadius),
+                        end = Offset(center.x + capRadius, center.y + capRadius)
+                    ),
+                    radius = capRadius,
+                    center = center
+                )
+
+                // Indicator pointer line
+                val pointerAngle = (135f + norm * 270f) * PI / 180.0
+                val pInner = Offset(
+                    center.x + cos(pointerAngle).toFloat() * (capRadius * 0.22f),
+                    center.y + sin(pointerAngle).toFloat() * (capRadius * 0.22f)
+                )
+                val pOuter = Offset(
+                    center.x + cos(pointerAngle).toFloat() * (outerRadius * 0.88f),
+                    center.y + sin(pointerAngle).toFloat() * (outerRadius * 0.88f)
+                )
+                drawLine(
+                    color = Color.White,
+                    start = pInner,
+                    end = pOuter,
+                    strokeWidth = 2.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+        Text(
+            text = valueFormatter(value),
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = 8.sp,
+            color = SilkScreenWhite.copy(alpha = 0.85f),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun VerticalFader(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = SilkScreenWhite,
+    testTag: String = ""
+) {
+    val latestValue by rememberUpdatedState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+
+    Box(
+        modifier = modifier
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+            .width(34.dp)
+            .fillMaxHeight()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { latestOnChange(0.78f) },
+                    onTap = { offset ->
+                        val usableH = (size.height - 28.dp.toPx()).coerceAtLeast(1f)
+                        val rel = 1f - ((offset.y - 14.dp.toPx()) / usableH).coerceIn(0f, 1f)
+                        latestOnChange(rel)
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { change, dragAmount ->
+                    change.consume()
+                    val usableH = (size.height - 28.dp.toPx()).coerceAtLeast(1f)
+                    val delta = -dragAmount / usableH
+                    latestOnChange((latestValue + delta).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val centerX = size.width / 2f
+            val trackTop = 14.dp.toPx()
+            val trackBottom = size.height - 14.dp.toPx()
+            val trackHeight = (trackBottom - trackTop).coerceAtLeast(1f)
+
+            // Precision dB scale markings along sides
+            val marks = listOf(0f, 0.22f, 0.42f, 0.62f, 0.78f, 0.90f, 1.0f)
+            marks.forEach { m ->
+                val y = trackBottom - m * trackHeight
+                val isUnity = m == 0.78f
+                val tickLen = if (isUnity) 11.dp.toPx() else 7.dp.toPx()
+                val tickColor = if (isUnity) accentColor.copy(alpha = 0.85f) else Color(0xFF47505E)
+                drawLine(
+                    color = tickColor,
+                    start = Offset(centerX - tickLen - 3.dp.toPx(), y),
+                    end = Offset(centerX - 4.dp.toPx(), y),
+                    strokeWidth = if (isUnity) 1.5.dp.toPx() else 1.dp.toPx()
+                )
+                drawLine(
+                    color = tickColor,
+                    start = Offset(centerX + 4.dp.toPx(), y),
+                    end = Offset(centerX + tickLen + 3.dp.toPx(), y),
+                    strokeWidth = if (isUnity) 1.5.dp.toPx() else 1.dp.toPx()
+                )
+            }
+
+            // Recessed dark fader slot
+            drawRoundRect(
+                color = Color(0xFF050608),
+                topLeft = Offset(centerX - 2.5.dp.toPx(), trackTop),
+                size = Size(5.dp.toPx(), trackHeight),
+                cornerRadius = CornerRadius(2.5.dp.toPx())
+            )
+            drawRoundRect(
+                color = Color(0xFF2B313C),
+                topLeft = Offset(centerX - 2.5.dp.toPx(), trackTop),
+                size = Size(5.dp.toPx(), trackHeight),
+                cornerRadius = CornerRadius(2.5.dp.toPx()),
+                style = Stroke(width = 0.8.dp.toPx())
+            )
+
+            // Fader Cap geometry (3D concave machined metallic slider)
+            val capY = trackBottom - value.coerceIn(0f, 1f) * trackHeight
+            val capW = 24.dp.toPx()
+            val capH = 26.dp.toPx()
+            val capLeft = centerX - capW / 2f
+            val capTop = capY - capH / 2f
+
+            // Cap shadow
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.75f),
+                topLeft = Offset(capLeft + 1.dp.toPx(), capTop + 3.dp.toPx()),
+                size = Size(capW, capH),
+                cornerRadius = CornerRadius(4.dp.toPx())
+            )
+
+            // Cap machined body
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF7B8596),
+                        Color(0xFF3E4552),
+                        Color(0xFF1E222A),
+                        Color(0xFF4C5564)
+                    ),
+                    startY = capTop,
+                    endY = capTop + capH
+                ),
+                topLeft = Offset(capLeft, capTop),
+                size = Size(capW, capH),
+                cornerRadius = CornerRadius(4.dp.toPx())
+            )
+
+            // Cap outer metallic bevel
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.28f),
+                topLeft = Offset(capLeft, capTop),
+                size = Size(capW, capH),
+                cornerRadius = CornerRadius(4.dp.toPx()),
+                style = Stroke(width = 1.dp.toPx())
+            )
+
+            // Center hairline groove
+            drawLine(
+                color = accentColor,
+                start = Offset(capLeft + 3.dp.toPx(), capY),
+                end = Offset(capLeft + capW - 3.dp.toPx(), capY),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+fun LedVuMeter(
+    level: Float,
+    modifier: Modifier = Modifier,
+    segments: Int = 16,
+    barWidth: Dp = 7.dp
+) {
+    Canvas(
+        modifier = modifier
+            .width(barWidth)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(2.dp))
+            .background(Color(0xFF07090C))
+            .padding(1.dp)
+    ) {
+        val gap = 1.5.dp.toPx()
+        val segH = ((size.height - gap * (segments - 1)) / segments).coerceAtLeast(1f)
+        val activeSegments = (level.coerceIn(0f, 1f) * segments).roundToInt()
+
+        for (i in 0 until segments) {
+            val y = size.height - ((i + 1) * segH + i * gap)
+            val normPos = (i + 1f) / segments
+            val baseColor = when {
+                normPos > 0.85f -> Color(0xFFFF1744)
+                normPos > 0.65f -> Color(0xFFFFD600)
+                else -> Color(0xFF00E676)
+            }
+            val isLit = i < activeSegments
+            drawRoundRect(
+                color = if (isLit) baseColor else baseColor.copy(alpha = 0.14f),
+                topLeft = Offset(0f, y),
+                size = Size(size.width, segH),
+                cornerRadius = CornerRadius(1.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
+fun LedDot(
+    isOn: Boolean,
+    onColor: Color,
+    label: String? = null,
+    size: Dp = 7.dp
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(
+                    if (isOn) onColor else LedOff
+                )
+                .border(0.7.dp, Color.Black.copy(alpha = 0.7f), CircleShape)
+        )
+        if (label != null) {
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 7.sp,
+                color = if (isOn) onColor else SilkScreenMuted
+            )
+        }
+    }
+}
+
+@Composable
+fun HardwareLedButton(
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 26.dp,
+    fontSizeSp: Float = 8.5f,
+    testTag: String = ""
+) {
+    val bgBrush = if (active) {
+        Brush.verticalGradient(
+            listOf(activeColor.copy(alpha = 0.92f), activeColor.copy(alpha = 0.62f))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(Color(0xFF2D333E), Color(0xFF1A1E25))
+        )
+    }
+    val borderCol = if (active) activeColor.copy(alpha = 0.95f) else Color(0xFF3B4352)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+            .defaultMinSize(minHeight = 36.dp)
+            .padding(vertical = 3.dp)
+            .height(height)
+            .clip(RoundedCornerShape(4.dp))
+            .background(bgBrush)
+            .border(1.dp, borderCol, RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp)
+    ) {
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSizeSp.sp,
+            color = if (active) Color(0xFF06080A) else SilkScreenWhite.copy(alpha = 0.85f),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun DirectMonitorToggleSwitch(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .testTag("direct_monitor_switch")
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF111419))
+            .border(1.dp, Color(0xFF333B48), RoundedCornerShape(6.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 6.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = "D.MON",
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 7.5.sp,
+            color = SilkScreenMuted
+        )
+        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .width(34.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(if (enabled) Color(0xFF103625) else Color(0xFF0A0C0F))
+                .border(1.dp, if (enabled) Color(0xFF00E676) else Color(0xFF3C4452), RoundedCornerShape(9.dp))
+                .padding(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(if (enabled) 16.dp.roundToPx() else 0, 0) }
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            if (enabled) listOf(Color(0xFF69F0AE), Color(0xFF00C853))
+                            else listOf(Color(0xFF90A4AE), Color(0xFF455A64))
+                        )
+                    )
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = if (enabled) "ON" else "OFF",
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 7.sp,
+            color = if (enabled) Color(0xFF00E676) else SilkScreenMuted
+        )
+    }
+}

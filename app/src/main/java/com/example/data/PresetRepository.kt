@@ -1,0 +1,265 @@
+package com.example.data
+
+import android.content.Context
+import com.example.model.ChannelState
+import com.example.model.ChannelType
+import com.example.model.MasterState
+import com.example.model.MixerPreset
+import org.json.JSONArray
+import org.json.JSONObject
+
+class PresetRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("mixlive_presets_prefs", Context.MODE_PRIVATE)
+
+    fun getAllPresets(): List<MixerPreset> {
+        return builtInScenes() + loadCustomPresets()
+    }
+
+    fun builtInScenes(): List<MixerPreset> {
+        val baseCh1 = ChannelState(
+            id = 1,
+            type = ChannelType.VOCAL_1,
+            shortTitle = "CH 1",
+            fullLabel = "CH 1: KARAOKE",
+            inputLabel = "MIC 1 USB-L",
+            gain = 1.12f,
+            eqHigh = 2.5f,
+            eqMid = 1.0f,
+            eqLow = -1.5f,
+            noiseGateEnabled = true,
+            hpfEnabled = true,
+            compAmount = 0.45f,
+            reverbSend = 0.34f,
+            echoSend = 0.22f,
+            deEsserAmount = 0.38f,
+            pan = 0f,
+            fader = 0.80f
+        )
+        val baseCh2 = ChannelState(
+            id = 2,
+            type = ChannelType.VOCAL_2,
+            shortTitle = "CH 2",
+            fullLabel = "CH 2: NGOBROL",
+            inputLabel = "MIC 2 USB-R",
+            gain = 1.08f,
+            eqHigh = 1.8f,
+            eqMid = 1.5f,
+            eqLow = -1.0f,
+            noiseGateEnabled = true,
+            hpfEnabled = true,
+            compAmount = 0.40f,
+            reverbSend = 0.08f,
+            echoSend = 0.0f,
+            deEsserAmount = 0.35f,
+            pan = 0f,
+            fader = 0.78f
+        )
+        val baseCh3 = ChannelState(
+            id = 3,
+            type = ChannelType.YOUTUBE_CAPTURE,
+            shortTitle = "CH 3",
+            fullLabel = "CH 3: YOUTUBE",
+            inputLabel = "SYS AUDIO",
+            gain = 1.0f,
+            eqHigh = 0.5f,
+            eqMid = -0.5f,
+            eqLow = 1.5f,
+            hpfEnabled = false,
+            fader = 0.74f
+        )
+        val baseCh4 = ChannelState(
+            id = 4,
+            type = ChannelType.SUB_MIX_BUS,
+            shortTitle = "CH 4",
+            fullLabel = "CH 4: SUB-MIX",
+            inputLabel = "BUS 1+2+3",
+            gain = 1.0f,
+            eqHigh = 1.0f,
+            eqMid = 0.0f,
+            eqLow = 1.0f,
+            compAmount = 0.35f,
+            fader = 0.80f,
+            sidechainAmount = 0.60f,
+            sidechainEnabled = true
+        )
+        val baseMaster = MasterState(
+            limiterThresholdDb = -0.5f,
+            warmthEnabled = true,
+            directMonitorEnabled = true,
+            masterFader = 0.84f
+        )
+
+        return listOf(
+            MixerPreset(
+                id = "scene_pop_studio",
+                name = "POP STUDIO",
+                isBuiltIn = true,
+                ch1 = baseCh1,
+                ch2 = baseCh2,
+                ch3 = baseCh3,
+                ch4 = baseCh4,
+                master = baseMaster
+            ),
+            MixerPreset(
+                id = "scene_karaoke_live",
+                name = "KARAOKE LIVE",
+                isBuiltIn = true,
+                ch1 = baseCh1.copy(reverbSend = 0.62f, echoSend = 0.44f, eqHigh = 3.5f, compAmount = 0.55f),
+                ch2 = baseCh2.copy(reverbSend = 0.38f, echoSend = 0.25f),
+                ch3 = baseCh3.copy(fader = 0.76f, eqLow = 2.0f),
+                ch4 = baseCh4.copy(sidechainAmount = 0.50f, sidechainEnabled = true),
+                master = baseMaster.copy(warmthEnabled = true)
+            ),
+            MixerPreset(
+                id = "scene_podcast_ngobrol",
+                name = "PODCAST PRO",
+                isBuiltIn = true,
+                ch1 = baseCh1.copy(reverbSend = 0.04f, echoSend = 0f, compAmount = 0.60f, eqMid = 2.2f),
+                ch2 = baseCh2.copy(reverbSend = 0.04f, echoSend = 0f, compAmount = 0.60f, eqMid = 2.2f),
+                ch3 = baseCh3.copy(fader = 0.58f),
+                ch4 = baseCh4.copy(sidechainAmount = 0.85f, sidechainEnabled = true),
+                master = baseMaster.copy(warmthEnabled = true, limiterThresholdDb = -1.5f)
+            ),
+            MixerPreset(
+                id = "scene_club_warm",
+                name = "WARM PUNCH",
+                isBuiltIn = true,
+                ch1 = baseCh1.copy(eqLow = 2.0f, eqHigh = 2.0f, compAmount = 0.58f),
+                ch2 = baseCh2.copy(eqLow = 2.0f),
+                ch3 = baseCh3.copy(eqLow = 4.5f, eqHigh = 2.0f, fader = 0.82f),
+                ch4 = baseCh4.copy(eqLow = 2.5f, compAmount = 0.50f, sidechainAmount = 0.70f),
+                master = baseMaster.copy(warmthEnabled = true, limiterThresholdDb = -0.8f)
+            ),
+            MixerPreset(
+                id = "scene_acoustic_clean",
+                name = "ACOUSTIC FLAT",
+                isBuiltIn = true,
+                ch1 = baseCh1.copy(eqHigh = 1.0f, eqMid = 0f, eqLow = 0f, reverbSend = 0.22f, echoSend = 0.08f, compAmount = 0.25f),
+                ch2 = baseCh2.copy(eqHigh = 0.5f, eqMid = 0f, eqLow = 0f, reverbSend = 0.12f, compAmount = 0.25f),
+                ch3 = baseCh3.copy(eqHigh = 0f, eqMid = 0f, eqLow = 0f),
+                ch4 = baseCh4.copy(eqHigh = 0f, eqMid = 0f, eqLow = 0f, sidechainEnabled = false),
+                master = baseMaster.copy(warmthEnabled = false, limiterThresholdDb = -0.5f)
+            )
+        )
+    }
+
+    fun saveCustomPreset(
+        name: String,
+        ch1: ChannelState,
+        ch2: ChannelState,
+        ch3: ChannelState,
+        ch4: ChannelState,
+        master: MasterState
+    ): MixerPreset {
+        val id = "user_${System.currentTimeMillis()}"
+        val preset = MixerPreset(
+            id = id,
+            name = name.uppercase().take(22),
+            isBuiltIn = false,
+            ch1 = ch1,
+            ch2 = ch2,
+            ch3 = ch3,
+            ch4 = ch4,
+            master = master
+        )
+        val existing = loadCustomPresets().filterNot { it.name.equals(preset.name, ignoreCase = true) }
+        saveCustomList(existing + preset)
+        return preset
+    }
+
+    fun deleteCustomPreset(id: String) {
+        val remaining = loadCustomPresets().filterNot { it.id == id }
+        saveCustomList(remaining)
+    }
+
+    private fun saveCustomList(list: List<MixerPreset>) {
+        val arr = JSONArray()
+        list.forEach { preset ->
+            arr.put(JSONObject().apply {
+                put("id", preset.id)
+                put("name", preset.name)
+                put("ch1", channelToJson(preset.ch1))
+                put("ch2", channelToJson(preset.ch2))
+                put("ch3", channelToJson(preset.ch3))
+                put("ch4", channelToJson(preset.ch4))
+                put("master", masterToJson(preset.master))
+            })
+        }
+        prefs.edit().putString("custom_presets_json", arr.toString()).apply()
+    }
+
+    private fun loadCustomPresets(): List<MixerPreset> {
+        val raw = prefs.getString("custom_presets_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val defaults = builtInScenes().first()
+            (0 until arr.length()).map { idx ->
+                val obj = arr.getJSONObject(idx)
+                MixerPreset(
+                    id = obj.getString("id"),
+                    name = obj.getString("name"),
+                    isBuiltIn = false,
+                    ch1 = jsonToChannel(obj.getJSONObject("ch1"), defaults.ch1),
+                    ch2 = jsonToChannel(obj.getJSONObject("ch2"), defaults.ch2),
+                    ch3 = jsonToChannel(obj.getJSONObject("ch3"), defaults.ch3),
+                    ch4 = jsonToChannel(obj.getJSONObject("ch4"), defaults.ch4),
+                    master = jsonToMaster(obj.getJSONObject("master"), defaults.master)
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun channelToJson(c: ChannelState): JSONObject = JSONObject().apply {
+        put("gain", c.gain.toDouble())
+        put("eqHigh", c.eqHigh.toDouble())
+        put("eqMid", c.eqMid.toDouble())
+        put("eqLow", c.eqLow.toDouble())
+        put("noiseGateEnabled", c.noiseGateEnabled)
+        put("hpfEnabled", c.hpfEnabled)
+        put("compAmount", c.compAmount.toDouble())
+        put("reverbSend", c.reverbSend.toDouble())
+        put("echoSend", c.echoSend.toDouble())
+        put("deEsserAmount", c.deEsserAmount.toDouble())
+        put("pan", c.pan.toDouble())
+        put("mute", c.mute)
+        put("solo", c.solo)
+        put("fader", c.fader.toDouble())
+        put("sidechainAmount", c.sidechainAmount.toDouble())
+        put("sidechainEnabled", c.sidechainEnabled)
+    }
+
+    private fun jsonToChannel(obj: JSONObject, template: ChannelState): ChannelState = template.copy(
+        gain = obj.optDouble("gain", template.gain.toDouble()).toFloat(),
+        eqHigh = obj.optDouble("eqHigh", template.eqHigh.toDouble()).toFloat(),
+        eqMid = obj.optDouble("eqMid", template.eqMid.toDouble()).toFloat(),
+        eqLow = obj.optDouble("eqLow", template.eqLow.toDouble()).toFloat(),
+        noiseGateEnabled = obj.optBoolean("noiseGateEnabled", template.noiseGateEnabled),
+        hpfEnabled = obj.optBoolean("hpfEnabled", template.hpfEnabled),
+        compAmount = obj.optDouble("compAmount", template.compAmount.toDouble()).toFloat(),
+        reverbSend = obj.optDouble("reverbSend", template.reverbSend.toDouble()).toFloat(),
+        echoSend = obj.optDouble("echoSend", template.echoSend.toDouble()).toFloat(),
+        deEsserAmount = obj.optDouble("deEsserAmount", template.deEsserAmount.toDouble()).toFloat(),
+        pan = obj.optDouble("pan", template.pan.toDouble()).toFloat(),
+        mute = obj.optBoolean("mute", template.mute),
+        solo = obj.optBoolean("solo", template.solo),
+        fader = obj.optDouble("fader", template.fader.toDouble()).toFloat(),
+        sidechainAmount = obj.optDouble("sidechainAmount", template.sidechainAmount.toDouble()).toFloat(),
+        sidechainEnabled = obj.optBoolean("sidechainEnabled", template.sidechainEnabled)
+    )
+
+    private fun masterToJson(m: MasterState): JSONObject = JSONObject().apply {
+        put("limiterThresholdDb", m.limiterThresholdDb.toDouble())
+        put("warmthEnabled", m.warmthEnabled)
+        put("directMonitorEnabled", m.directMonitorEnabled)
+        put("masterFader", m.masterFader.toDouble())
+    }
+
+    private fun jsonToMaster(obj: JSONObject, template: MasterState): MasterState = template.copy(
+        limiterThresholdDb = obj.optDouble("limiterThresholdDb", template.limiterThresholdDb.toDouble()).toFloat(),
+        warmthEnabled = obj.optBoolean("warmthEnabled", template.warmthEnabled),
+        directMonitorEnabled = obj.optBoolean("directMonitorEnabled", template.directMonitorEnabled),
+        masterFader = obj.optDouble("masterFader", template.masterFader.toDouble()).toFloat()
+    )
+}

@@ -1,0 +1,6 @@
+{
+  "name": "mixLIVE",
+  "description": "Professional 3D brushed-steel studio audio mixer with real-time DSP, USB OTG routing, system audio capture, WAV recording, and floating PiP mini rack.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

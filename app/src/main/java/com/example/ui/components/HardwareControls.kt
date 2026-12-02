@@ -134,22 +134,22 @@ fun RotaryKnob(
                     latestOnChange(updated)
                 }
             }
-            .padding(vertical = 2.dp)
+            .padding(vertical = 1.dp)
     ) {
         Text(
             text = label,
             fontFamily = SpaceGroteskFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 8.sp,
+            fontSize = 7.sp,
             color = SilkScreenMuted,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.2.sp,
             maxLines = 1,
             overflow = TextOverflow.Clip
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(1.dp))
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(knobSize + 10.dp)
+            modifier = Modifier.size(knobSize + 6.dp)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
@@ -261,7 +261,7 @@ fun RotaryKnob(
         Text(
             text = valueFormatter(value),
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 8.sp,
+            fontSize = 7.sp,
             color = SilkScreenWhite.copy(alpha = 0.85f),
             maxLines = 1
         )
@@ -282,7 +282,7 @@ fun VerticalFader(
     Box(
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .width(34.dp)
+            .width(28.dp)
             .fillMaxHeight()
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -495,14 +495,13 @@ fun HardwareLedButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .defaultMinSize(minHeight = 36.dp)
-            .padding(vertical = 3.dp)
+            .padding(vertical = 1.dp)
             .height(height)
             .clip(RoundedCornerShape(4.dp))
             .background(bgBrush)
             .border(1.dp, borderCol, RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp)
+            .padding(horizontal = 3.dp)
     ) {
         Text(
             text = label,

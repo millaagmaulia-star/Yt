@@ -77,8 +77,8 @@ fun StudioHeader(
                 baseTop = Color(0xFF282E38),
                 baseBottom = Color(0xFF14171D)
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Top hardware faceplate row: Brand Plate + REC + PRESETS + FLOAT
         Row(
@@ -86,42 +86,44 @@ fun StudioHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Brushed aluminum mixLIVE badge with corner screws
+            // Brushed aluminum mixLIVE badge
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(RoundedCornerShape(5.dp))
                     .background(Color(0xFF0C0E12))
                     .border(1.dp, Color(0xFF39414E), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(5.dp)
                         .clip(CircleShape)
                         .background(LedBlue)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = "mixLIVE",
                     fontFamily = SpaceGroteskFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 13.sp,
                     color = SilkScreenWhite,
-                    letterSpacing = 1.sp
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(3.dp))
                 Text(
                     text = "PRO",
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp,
-                    color = LedAmber
+                    fontSize = 7.5.sp,
+                    color = LedAmber,
+                    maxLines = 1
                 )
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // REC button (red illuminated)
@@ -140,7 +142,7 @@ fun StudioHeader(
                             imageVector = Icons.Filled.FiberManualRecord,
                             contentDescription = "Record Master Mix",
                             tint = if (recordingState.isRecording) Color.White else LedRed,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(10.dp)
                         )
                     },
                     bgColor = recGlow,
@@ -158,7 +160,7 @@ fun StudioHeader(
                             imageVector = Icons.Filled.Tune,
                             contentDescription = "Manage Presets",
                             tint = Color(0xFF06160D),
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(10.dp)
                         )
                     },
                     bgColor = Color(0xFF00C853),
@@ -176,7 +178,7 @@ fun StudioHeader(
                             imageVector = Icons.Filled.PictureInPictureAlt,
                             contentDescription = "Floating Window Mode",
                             tint = Color(0xFF060A10),
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(10.dp)
                         )
                     },
                     bgColor = if (isFloatingActive) LedAmber else LedBlue,
@@ -317,10 +319,10 @@ private fun HeaderHardwareAction(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
             .testTag(testTag)
-            .defaultMinSize(minHeight = 36.dp)
+            .defaultMinSize(minHeight = 32.dp)
             .clip(RoundedCornerShape(5.dp))
             .background(
                 Brush.verticalGradient(
@@ -329,14 +331,14 @@ private fun HeaderHardwareAction(
             )
             .border(1.dp, borderColor, RoundedCornerShape(5.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 5.dp)
     ) {
         icon()
         Text(
             text = label,
             fontFamily = JetBrainsMonoFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 9.sp,
+            fontSize = 8.sp,
             color = textColor,
             maxLines = 1
         )

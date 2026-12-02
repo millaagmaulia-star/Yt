@@ -170,9 +170,9 @@ fun MixLiveScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 3.dp, vertical = 4.dp)
+                    .padding(horizontal = 2.dp, vertical = 3.dp)
             ) {
-                val useScroll = maxWidth < 340.dp
+                val useScroll = maxWidth < 320.dp
                 val stripRowModifier = if (useScroll) {
                     Modifier
                         .fillMaxHeight()
@@ -183,14 +183,14 @@ fun MixLiveScreen(
 
                 Row(modifier = stripRowModifier) {
                     val stripModifier = if (useScroll) {
-                        Modifier.width(74.dp)
+                        Modifier.width(70.dp)
                     } else {
                         Modifier.weight(1f)
                     }
                     val masterModifier = if (useScroll) {
-                        Modifier.width(82.dp)
+                        Modifier.width(78.dp)
                     } else {
-                        Modifier.weight(1.12f)
+                        Modifier.weight(1.08f)
                     }
 
                     // CH 1: KARAOKE (Mic 1 USB-L)

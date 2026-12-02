@@ -95,39 +95,51 @@ fun FloatingMiniRackOverlay(
 ) {
     BackHandler(onBack = onClose)
 
-    var offsetX by remember { mutableFloatStateOf(16f) }
-    var offsetY by remember { mutableFloatStateOf(140f) }
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val rackW = 300.dp
+        val rackH = 230.dp
+        val maxX = with(density) { (maxWidth - rackW).coerceAtLeast(0.dp).toPx() }
+        val maxY = with(density) { (maxHeight - rackH).coerceAtLeast(0.dp).toPx() }
 
-    Column(
-        modifier = modifier
-            .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-            .width(308.dp)
-            .height(235.dp)
-            .shadow(18.dp, RoundedCornerShape(10.dp))
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF282E38), Color(0xFF14181F)))
-            )
-            .border(1.5.dp, LedBlue.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-            .padding(8.dp)
-    ) {
-        // Draggable Top Handle Bar
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFF0C0F14))
-                .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        offsetX += dragAmount.x
-                        offsetY += dragAmount.y
-                    }
+        var offsetX by remember { mutableFloatStateOf((maxX * 0.5f).coerceAtLeast(8f)) }
+        var offsetY by remember { mutableFloatStateOf((maxY * 0.35f).coerceAtLeast(48f)) }
+
+        Column(
+            modifier = modifier
+                .offset {
+                    IntOffset(
+                        offsetX.coerceIn(0f, maxX).roundToInt(),
+                        offsetY.coerceIn(0f, maxY).roundToInt()
+                    )
                 }
-                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .width(rackW)
+                .height(rackH)
+                .shadow(18.dp, RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xFF282E38), Color(0xFF14181F)))
+                )
+                .border(1.5.dp, LedBlue.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                .padding(8.dp)
         ) {
+            // Draggable Top Handle Bar
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF0C0F14))
+                    .pointerInput(maxX, maxY) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            offsetX = (offsetX + dragAmount.x).coerceIn(0f, maxX)
+                            offsetY = (offsetY + dragAmount.y).coerceIn(0f, maxY)
+                        }
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Filled.DragIndicator,
@@ -262,6 +274,7 @@ fun FloatingMiniRackOverlay(
                 onFaderChange = { v -> onMasterChange { it.copy(masterFader = v) } },
                 modifier = Modifier.weight(1f)
             )
+        }
         }
     }
 }

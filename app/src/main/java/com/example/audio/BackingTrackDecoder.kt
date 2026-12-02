@@ -63,8 +63,8 @@ class BackingTrackDecoder(private val context: Context, private val targetSample
 
                 extractor.selectTrack(audioTrackIdx)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: return@thread
-                val srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                val srcSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                var srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                var srcSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
 
                 codec = MediaCodec.createDecoderByType(mime).apply {
                     configure(format, null, null, 0)
@@ -97,7 +97,15 @@ class BackingTrackDecoder(private val context: Context, private val targetSample
                     }
 
                     val outIdx = codec.dequeueOutputBuffer(info, 10_000)
-                    if (outIdx >= 0) {
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val newFmt = codec.outputFormat
+                        if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            srcChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }
+                        if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            srcSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                    } else if (outIdx >= 0) {
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
@@ -161,16 +169,23 @@ class BackingTrackDecoder(private val context: Context, private val targetSample
     }
 
     private fun availableToRead(): Int {
-        val diff = writePos - readPos
+        val w = writePos
+        val r = readPos
+        val diff = w - r
         return if (diff >= 0) diff else ringSize + diff
     }
 
     fun readStereoFrame(): Pair<Float, Float> {
-        if (!isPlaying || availableToRead() < 2) return 0f to 0f
-        val l = ringBuffer[readPos]
-        val r = ringBuffer[(readPos + 1) % ringSize]
-        readPos = (readPos + 2) % ringSize
-        return l to r
+        if (!isPlaying) return 0f to 0f
+        val r = readPos
+        val w = writePos
+        val avail = if (w >= r) w - r else ringSize + (w - r)
+        if (avail < 2) return 0f to 0f
+        val l = ringBuffer[r]
+        val nextR = if (r + 1 >= ringSize) 0 else r + 1
+        val rSample = ringBuffer[nextR]
+        readPos = if (nextR + 1 >= ringSize) 0 else nextR + 1
+        return l to rSample
     }
 
     fun stop() {

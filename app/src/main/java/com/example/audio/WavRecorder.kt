@@ -84,7 +84,10 @@ class WavRecorder(private val context: Context, private val sampleRate: Int = 48
             mediaUri = uri
             return currentFileName to uri
         } catch (_: Exception) {
+            tempFile?.delete()
             return null to null
+        } finally {
+            tempFile = null
         }
     }
 

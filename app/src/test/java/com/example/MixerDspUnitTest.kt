@@ -52,4 +52,17 @@ class MixerDspUnitTest {
         assertEquals(1.0f, linearToMeterNorm(1.0f), 0.01f)
         assertEquals(0.0f, linearToMeterNorm(0.0f), 0.01f)
     }
+
+    @Test
+    fun stereoCompressorHandlesOutOfPhaseSignalsAndFilterRecoversFromNaN() {
+        val comp = StudioCompressor(48000f, ratio = 4f)
+        val gain = comp.computeStereoGain(0.5f, -0.5f, 0.8f)
+        assertTrue(gain.isFinite() && gain in 0.05f..2.0f)
+
+        val filter = BiquadFilter(48000f).apply { setHighPass(80f, 0.707f) }
+        val recovered = filter.process(Float.NaN)
+        assertEquals(0f, recovered, 0.0001f)
+        val next = filter.process(0.25f)
+        assertTrue(next.isFinite())
+    }
 }

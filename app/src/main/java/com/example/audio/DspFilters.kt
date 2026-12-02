@@ -124,6 +124,10 @@ class BiquadFilter(private val sampleRate: Float = 48000f) {
 
     fun process(input: Float): Float {
         val out = input * b0 + z1
+        if (!out.isFinite()) {
+            reset()
+            return 0f
+        }
         z1 = input * b1 - a1 * out + z2
         z2 = input * b2 - a2 * out
         return out
@@ -250,6 +254,32 @@ class StudioCompressor(
         val makeupDb = if (thresholdOverrideDb == null) amount * 3.5f else 0f
         val gainLinear = 10f.pow((-gainReductionDb + makeupDb) / 20f)
         return sample * gainLinear
+    }
+
+    fun computeStereoGain(sampleL: Float, sampleR: Float, amount: Float): Float {
+        if (amount <= 0.02f) {
+            lastGainReductionNorm = 0f
+            isCompressing = false
+            return 1f
+        }
+        val thresholdDb = -8f - amount * 24f
+        val peak = max(max(abs(sampleL), abs(sampleR)), 1e-6f)
+        val inputDb = 20f * (ln(peak) / ln(10f))
+        envDb = if (inputDb > envDb) {
+            attackCoeff * envDb + (1f - attackCoeff) * inputDb
+        } else {
+            releaseCoeff * envDb + (1f - releaseCoeff) * inputDb
+        }
+
+        val gainReductionDb = if (envDb > thresholdDb) {
+            (envDb - thresholdDb) * (1f - 1f / ratio)
+        } else {
+            0f
+        }
+        isCompressing = gainReductionDb > 0.4f
+        lastGainReductionNorm = (gainReductionDb / 14f).coerceIn(0f, 1f)
+        val makeupDb = amount * 3.5f
+        return 10f.pow((-gainReductionDb + makeupDb) / 20f)
     }
 }
 

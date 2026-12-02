@@ -29,8 +29,8 @@ class PresetRepository(context: Context) {
             noiseGateEnabled = true,
             hpfEnabled = true,
             compAmount = 0.45f,
-            reverbSend = 0.34f,
-            echoSend = 0.22f,
+            reverbSend = 0.12f,
+            echoSend = 0.0f,
             deEsserAmount = 0.38f,
             pan = 0f,
             fader = 0.80f

@@ -1,17 +1,26 @@
 package com.example.audio
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+
+object MediaProjectionBridge {
+    @Volatile
+    var onProjectionReady: ((MediaProjection?) -> Unit)? = null
+}
 
 class MediaCaptureForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -49,6 +58,29 @@ class MediaCaptureForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+
+        // Obtain MediaProjection strictly AFTER startForeground(..., MEDIA_PROJECTION) on Android 14+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val projectionData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_DATA)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            resultCode == Activity.RESULT_OK &&
+            projectionData != null
+        ) {
+            val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = try {
+                mgr.getMediaProjection(resultCode, projectionData)
+            } catch (_: Exception) {
+                null
+            }
+            MediaProjectionBridge.onProjectionReady?.invoke(projection)
+        }
+
         return START_NOT_STICKY
     }
 
@@ -68,5 +100,7 @@ class MediaCaptureForegroundService : Service() {
         const val CHANNEL_ID = "mixlive_audio_engine"
         const val NOTIFICATION_ID = 1042
         const val ACTION_STOP = "com.example.audio.STOP_CAPTURE_SERVICE"
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_DATA = "extra_projection_data"
     }
 }

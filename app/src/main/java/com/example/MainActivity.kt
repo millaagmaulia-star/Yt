@@ -20,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import com.example.audio.MediaCaptureForegroundService
+import com.example.audio.MediaProjectionBridge
 import com.example.ui.MixLiveScreen
 import com.example.ui.theme.MixLiveTheme
 import com.example.viewmodel.MixerViewModel
@@ -38,11 +39,20 @@ class MainActivity : ComponentActivity() {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                val projection = mgr.getMediaProjection(result.resultCode, result.data!!)
-                if (projection != null) {
-                    viewModel.onMediaProjectionGranted(projection)
+                MediaProjectionBridge.onProjectionReady = { projection ->
+                    runOnUiThread {
+                        if (projection != null) {
+                            viewModel.onMediaProjectionGranted(projection)
+                        } else {
+                            viewModel.showBanner("System audio capture unavailable on this device")
+                        }
+                    }
                 }
+                val serviceIntent = Intent(this, MediaCaptureForegroundService::class.java).apply {
+                    putExtra(MediaCaptureForegroundService.EXTRA_RESULT_CODE, result.resultCode)
+                    putExtra(MediaCaptureForegroundService.EXTRA_DATA, result.data)
+                }
+                ContextCompat.startForegroundService(this, serviceIntent)
             } else {
                 viewModel.showBanner("System audio capture requires Android 10+")
             }
@@ -100,8 +110,6 @@ class MainActivity : ComponentActivity() {
             viewModel.showBanner("System audio capture requires Android 10+. Use LOAD MP3 for backing tracks.")
             return
         }
-        val serviceIntent = Intent(this, MediaCaptureForegroundService::class.java)
-        ContextCompat.startForegroundService(this, serviceIntent)
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
     }
@@ -125,6 +133,14 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setInPipMode(isInPictureInPictureMode)
+    }
+
+    override fun onDestroy() {
+        MediaProjectionBridge.onProjectionReady = null
+        if (isFinishing) {
+            stopService(Intent(this, MediaCaptureForegroundService::class.java))
+        }
+        super.onDestroy()
     }
 
     private fun queryDisplayName(uri: Uri): String? {

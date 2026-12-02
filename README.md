@@ -27,3 +27,9 @@
 2. Run `gradle :app:assembleDebug` or launch on an Android device.
 3. Grant Microphone permission when prompted for live vocal/USB OTG DSP processing.
 4. Connect a USB OTG audio interface (optional) and tap **D.MON** ON when wearing headphones to monitor the processed mix in real time.
+
+## GitHub Actions CI/CD
+Repository ini dilengkapi workflow otomatis pada `.github/workflows/android-build.yml`. Setiap kali Anda melakukan `push` ke GitHub (atau menjalankan manual lewat tab **Actions**):
+- Memulihkan `debug.keystore` dari `debug.keystore.base64`.
+- Menjalankan unit test mesin DSP (`MixerDspUnitTest`).
+- Mem-build file `app-debug.apk` dan mengunggahnya sebagai artifact **mixLIVE-debug-apk** yang siap diunduh langsung dari tab **Actions** GitHub.

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.AsioVirtualCableDialog
 import com.example.ui.components.FloatingMiniRackOverlay
 import com.example.ui.components.MasterOutputStrip
 import com.example.ui.components.PipMiniRackScreen
@@ -89,14 +90,16 @@ fun MixLiveScreen(
                 .fillMaxSize()
                 .brushedSteelPanel()
         ) {
-            // Top Studio Header (LCD Scene + USB OTG Status + REC / PRESETS / FLOAT)
+            // Top Studio Header (LCD Scene + Auto USB Input/DAC Output + ASIO / REC / PRESET / FLOAT)
             StudioHeader(
                 sceneName = uiState.currentSceneName,
                 usbStatus = usbStatus,
+                virtualCable = uiState.virtualCable,
                 recordingState = uiState.recording,
                 isFloatingActive = uiState.showFloatingOverlay,
                 onPrevScene = viewModel::prevScene,
                 onNextScene = viewModel::nextScene,
+                onOpenVirtualCable = { viewModel.toggleVirtualCableModal(true) },
                 onToggleRec = viewModel::toggleRecording,
                 onOpenPresets = { viewModel.togglePresetsModal(true) },
                 onToggleFloat = { viewModel.toggleFloatingOverlay() }
@@ -309,6 +312,21 @@ fun MixLiveScreen(
                 onBandChange = viewModel::updateChannelEqBand,
                 onResetFlat = viewModel::resetChannelEqFlat,
                 onDismiss = { viewModel.openEqModal(null) }
+            )
+        }
+
+        // ASIO4ALL-style Virtual Cable Routing & USB DAC / OTG Auto-Detection Dialog
+        if (uiState.showVirtualCableModal) {
+            AsioVirtualCableDialog(
+                usbStatus = usbStatus,
+                virtualCable = uiState.virtualCable,
+                directMonitorEnabled = uiState.master.directMonitorEnabled,
+                onToggleDirectMonitor = {
+                    viewModel.updateMaster { it.copy(directMonitorEnabled = !it.directMonitorEnabled) }
+                },
+                onUpdateVirtualCable = viewModel::updateVirtualCable,
+                onRescanDevices = viewModel::rescanUsbDevices,
+                onDismiss = { viewModel.toggleVirtualCableModal(false) }
             )
         }
     }

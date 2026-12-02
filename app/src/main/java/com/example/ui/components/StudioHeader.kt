@@ -21,8 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.SettingsInputComponent
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,8 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.RecordingState
 import com.example.model.UsbAudioStatus
-import com.example.ui.theme.ChassisDark
+import com.example.model.VirtualCableState
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.KnobCyan
 import com.example.ui.theme.LcdAmber
 import com.example.ui.theme.LcdBackground
 import com.example.ui.theme.LcdBorder
@@ -51,7 +52,6 @@ import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedBlue
 import com.example.ui.theme.LedGreen
 import com.example.ui.theme.LedRed
-import com.example.ui.theme.SilkScreenMuted
 import com.example.ui.theme.SilkScreenWhite
 import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.SteelHighlight
@@ -60,10 +60,12 @@ import com.example.ui.theme.SteelHighlight
 fun StudioHeader(
     sceneName: String,
     usbStatus: UsbAudioStatus,
+    virtualCable: VirtualCableState,
     recordingState: RecordingState,
     isFloatingActive: Boolean,
     onPrevScene: () -> Unit,
     onNextScene: () -> Unit,
+    onOpenVirtualCable: () -> Unit,
     onToggleRec: () -> Unit,
     onOpenPresets: () -> Unit,
     onToggleFloat: () -> Unit,
@@ -77,23 +79,22 @@ fun StudioHeader(
                 baseTop = Color(0xFF282E38),
                 baseBottom = Color(0xFF14171D)
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Top hardware faceplate row: Brand Plate + REC + PRESETS + FLOAT
+        // Top hardware faceplate row: Brand Plate + ASIO + REC + PRESETS + FLOAT
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Brushed aluminum mixLIVE badge
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(RoundedCornerShape(5.dp))
                     .background(Color(0xFF0C0E12))
                     .border(1.dp, Color(0xFF39414E), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 5.dp, vertical = 4.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -101,31 +102,40 @@ fun StudioHeader(
                         .clip(CircleShape)
                         .background(LedBlue)
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(3.dp))
                 Text(
                     text = "mixLIVE",
                     fontFamily = SpaceGroteskFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
+                    fontSize = 11.5.sp,
                     color = SilkScreenWhite,
-                    letterSpacing = 0.6.sp,
-                    maxLines = 1
-                )
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = "PRO",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 7.5.sp,
-                    color = LedAmber,
+                    letterSpacing = 0.4.sp,
                     maxLines = 1
                 )
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // ASIO / Virtual Cable Routing button (cyan illuminated)
+                HeaderHardwareAction(
+                    label = "ASIO",
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.SettingsInputComponent,
+                            contentDescription = "ASIO Virtual Cable Routing",
+                            tint = Color(0xFF041418),
+                            modifier = Modifier.size(10.dp)
+                        )
+                    },
+                    bgColor = KnobCyan,
+                    borderColor = Color(0xFF84FFFF),
+                    textColor = Color(0xFF041418),
+                    onClick = onOpenVirtualCable,
+                    testTag = "asio_routing_button"
+                )
+
                 // REC button (red illuminated)
                 val recGlow by animateColorAsState(
                     targetValue = if (recordingState.isRecording) LedRed else Color(0xFF6B1822),
@@ -142,7 +152,7 @@ fun StudioHeader(
                             imageVector = Icons.Filled.FiberManualRecord,
                             contentDescription = "Record Master Mix",
                             tint = if (recordingState.isRecording) Color.White else LedRed,
-                            modifier = Modifier.size(10.dp)
+                            modifier = Modifier.size(9.dp)
                         )
                     },
                     bgColor = recGlow,
@@ -154,13 +164,13 @@ fun StudioHeader(
 
                 // PRESETS button (green illuminated)
                 HeaderHardwareAction(
-                    label = "PRESETS",
+                    label = "PRESET",
                     icon = {
                         Icon(
                             imageVector = Icons.Filled.Tune,
                             contentDescription = "Manage Presets",
                             tint = Color(0xFF06160D),
-                            modifier = Modifier.size(10.dp)
+                            modifier = Modifier.size(9.5.dp)
                         )
                     },
                     bgColor = Color(0xFF00C853),
@@ -178,7 +188,7 @@ fun StudioHeader(
                             imageVector = Icons.Filled.PictureInPictureAlt,
                             contentDescription = "Floating Window Mode",
                             tint = Color(0xFF060A10),
-                            modifier = Modifier.size(10.dp)
+                            modifier = Modifier.size(9.5.dp)
                         )
                     },
                     bgColor = if (isFloatingActive) LedAmber else LedBlue,
@@ -201,7 +211,7 @@ fun StudioHeader(
                     )
                 )
                 .border(1.5.dp, LcdBorder, RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -212,7 +222,7 @@ fun StudioHeader(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .testTag("scene_prev_button")
-                        .size(32.dp)
+                        .size(28.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(Color(0xFF0D281D))
                         .border(1.dp, LcdTextDim.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
@@ -222,7 +232,7 @@ fun StudioHeader(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                         contentDescription = "Previous Scene",
                         tint = LcdTextBright,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -230,13 +240,13 @@ fun StudioHeader(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = 4.dp)
                 ) {
                     Text(
                         text = "CURRENT SCENE: $sceneName",
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
+                        fontSize = 10.5.sp,
                         color = LcdTextBright,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -247,7 +257,7 @@ fun StudioHeader(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .testTag("scene_next_button")
-                        .size(32.dp)
+                        .size(28.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(Color(0xFF0D281D))
                         .border(1.dp, LcdTextDim.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
@@ -257,50 +267,75 @@ fun StudioHeader(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "Next Scene",
                         tint = LcdTextBright,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(3.dp))
 
-            // LCD Bottom Telemetry Row: USB OTG Status + Recording/Engine Status
+            // LCD Bottom Telemetry Row: Auto USB OTG Input + Auto USB DAC Output + ASIO Buffer Status
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenVirtualCable),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
-                            .background(if (usbStatus.isUsbConnected) LedGreen else LcdAmber)
+                            .background(if (usbStatus.isUsbInputConnected) LedGreen else LcdAmber)
                     )
                     Text(
-                        text = if (usbStatus.isUsbConnected) {
-                            "USB OTG CONNECTED (${usbStatus.deviceName})"
-                        } else {
-                            "USB OTG: STANDBY • INTERNAL MIC"
-                        },
+                        text = "IN:${usbStatus.deviceName}",
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 8.5.sp,
-                        color = if (usbStatus.isUsbConnected) LcdTextBright else LcdAmber,
+                        fontSize = 7.4.sp,
+                        color = if (usbStatus.isUsbInputConnected) LcdTextBright else LcdAmber,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (usbStatus.isOutputUsbConnected) KnobCyan else LcdAmber)
+                    )
+                    Text(
+                        text = "OUT:${usbStatus.outputTypeLabel}(${usbStatus.outputDeviceName})",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 7.4.sp,
+                        color = if (usbStatus.isOutputUsbConnected) KnobCyan else LcdTextBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
 
+                Spacer(Modifier.width(4.dp))
+
                 Text(
-                    text = if (recordingState.isRecording) "● REC WAV" else "48kHz DSP",
+                    text = if (recordingState.isRecording) {
+                        "● REC WAV"
+                    } else {
+                        val mmTag = if (!virtualCable.monitorSystemCh3) "MM" else "ALL"
+                        "ASIO ${virtualCable.asioBufferFrames}F • $mmTag"
+                    },
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 8.5.sp,
-                    color = if (recordingState.isRecording) LedRed else LcdTextDim
+                    fontSize = 7.4.sp,
+                    color = if (recordingState.isRecording) LedRed else KnobCyan,
+                    maxLines = 1
                 )
             }
         }
@@ -319,10 +354,10 @@ private fun HeaderHardwareAction(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier
             .testTag(testTag)
-            .defaultMinSize(minHeight = 32.dp)
+            .defaultMinSize(minHeight = 28.dp)
             .clip(RoundedCornerShape(5.dp))
             .background(
                 Brush.verticalGradient(
@@ -331,14 +366,14 @@ private fun HeaderHardwareAction(
             )
             .border(1.dp, borderColor, RoundedCornerShape(5.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp)
+            .padding(horizontal = 5.dp, vertical = 4.dp)
     ) {
         icon()
         Text(
             text = label,
             fontFamily = JetBrainsMonoFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 8.sp,
+            fontSize = 7.4.sp,
             color = textColor,
             maxLines = 1
         )

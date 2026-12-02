@@ -5,6 +5,7 @@ import com.example.model.ChannelState
 import com.example.model.ChannelType
 import com.example.model.MasterState
 import com.example.model.MixerPreset
+import com.example.model.VirtualCableState
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -95,6 +96,9 @@ class PresetRepository(context: Context) {
         val baseMaster = MasterState(
             limiterThresholdDb = -0.5f,
             warmthEnabled = true,
+            subwooferEnabled = true,
+            subwooferLevel = 0.42f,
+            subwooferFreqHz = 95f,
             directMonitorEnabled = false,
             masterFader = 0.84f
         )
@@ -128,7 +132,7 @@ class PresetRepository(context: Context) {
                     sidechainEnabled = true
                 ),
                 ch4 = baseCh4.copy(sidechainAmount = 0.50f, sidechainEnabled = true),
-                master = baseMaster.copy(warmthEnabled = true)
+                master = baseMaster.copy(warmthEnabled = true, subwooferEnabled = true, subwooferLevel = 0.52f, subwooferFreqHz = 95f)
             ),
             MixerPreset(
                 id = "scene_podcast_ngobrol",
@@ -154,7 +158,13 @@ class PresetRepository(context: Context) {
                     sidechainEnabled = true
                 ),
                 ch4 = baseCh4.copy(sidechainAmount = 0.85f, sidechainEnabled = true),
-                master = baseMaster.copy(warmthEnabled = true, limiterThresholdDb = -1.5f)
+                master = baseMaster.copy(
+                    warmthEnabled = true,
+                    subwooferEnabled = false,
+                    subwooferLevel = 0.20f,
+                    subwooferFreqHz = 80f,
+                    limiterThresholdDb = -1.5f
+                )
             ),
             MixerPreset(
                 id = "scene_club_warm",
@@ -175,7 +185,13 @@ class PresetRepository(context: Context) {
                     eqBands = listOf(2.5f, 2.0f, 0.0f, 0.0f, 1.0f, 1.5f, 2.0f),
                     sidechainAmount = 0.70f
                 ),
-                master = baseMaster.copy(warmthEnabled = true, limiterThresholdDb = -0.8f)
+                master = baseMaster.copy(
+                    warmthEnabled = true,
+                    subwooferEnabled = true,
+                    subwooferLevel = 0.75f,
+                    subwooferFreqHz = 105f,
+                    limiterThresholdDb = -0.8f
+                )
             ),
             MixerPreset(
                 id = "scene_acoustic_clean",
@@ -201,7 +217,13 @@ class PresetRepository(context: Context) {
                     eqBands = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
                     sidechainEnabled = false
                 ),
-                master = baseMaster.copy(warmthEnabled = false, limiterThresholdDb = -0.5f)
+                master = baseMaster.copy(
+                    warmthEnabled = false,
+                    subwooferEnabled = false,
+                    subwooferLevel = 0.25f,
+                    subwooferFreqHz = 85f,
+                    limiterThresholdDb = -0.5f
+                )
             )
         )
     }
@@ -330,6 +352,9 @@ class PresetRepository(context: Context) {
     private fun masterToJson(m: MasterState): JSONObject = JSONObject().apply {
         put("limiterThresholdDb", m.limiterThresholdDb.toDouble())
         put("warmthEnabled", m.warmthEnabled)
+        put("subwooferEnabled", m.subwooferEnabled)
+        put("subwooferLevel", m.subwooferLevel.toDouble())
+        put("subwooferFreqHz", m.subwooferFreqHz.toDouble())
         put("directMonitorEnabled", m.directMonitorEnabled)
         put("masterFader", m.masterFader.toDouble())
     }
@@ -337,7 +362,42 @@ class PresetRepository(context: Context) {
     private fun jsonToMaster(obj: JSONObject, template: MasterState): MasterState = template.copy(
         limiterThresholdDb = obj.optDouble("limiterThresholdDb", template.limiterThresholdDb.toDouble()).toFloat(),
         warmthEnabled = obj.optBoolean("warmthEnabled", template.warmthEnabled),
+        subwooferEnabled = obj.optBoolean("subwooferEnabled", template.subwooferEnabled),
+        subwooferLevel = obj.optDouble("subwooferLevel", template.subwooferLevel.toDouble()).toFloat().coerceIn(0f, 1f),
+        subwooferFreqHz = obj.optDouble("subwooferFreqHz", template.subwooferFreqHz.toDouble()).toFloat().coerceIn(60f, 130f),
         directMonitorEnabled = obj.optBoolean("directMonitorEnabled", template.directMonitorEnabled),
         masterFader = obj.optDouble("masterFader", template.masterFader.toDouble()).toFloat()
     )
+
+    fun saveVirtualCableState(vc: VirtualCableState) {
+        val json = JSONObject().apply {
+            put("asioBufferFrames", vc.asioBufferFrames)
+            put("monitorVocalsCh1Ch2", vc.monitorVocalsCh1Ch2)
+            put("monitorSystemCh3", vc.monitorSystemCh3)
+            put("monitorFxReturn", vc.monitorFxReturn)
+            put("hardwareDirectBypass", vc.hardwareDirectBypass)
+            put("antiFeedbackAec", vc.antiFeedbackAec)
+        }
+        prefs.edit().putString("virtual_cable_json", json.toString()).apply()
+    }
+
+    fun loadVirtualCableState(): VirtualCableState {
+        val raw = prefs.getString("virtual_cable_json", null) ?: return VirtualCableState()
+        return try {
+            val obj = JSONObject(raw)
+            val buf = obj.optInt("asioBufferFrames", 128).let {
+                if (it == 64 || it == 128 || it == 256) it else 128
+            }
+            VirtualCableState(
+                asioBufferFrames = buf,
+                monitorVocalsCh1Ch2 = obj.optBoolean("monitorVocalsCh1Ch2", true),
+                monitorSystemCh3 = obj.optBoolean("monitorSystemCh3", false),
+                monitorFxReturn = obj.optBoolean("monitorFxReturn", true),
+                hardwareDirectBypass = obj.optBoolean("hardwareDirectBypass", false),
+                antiFeedbackAec = obj.optBoolean("antiFeedbackAec", true)
+            )
+        } catch (_: Exception) {
+            VirtualCableState()
+        }
+    }
 }

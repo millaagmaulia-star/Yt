@@ -1,13 +1,14 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +57,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,6 +72,8 @@ import com.example.model.MasterState
 import com.example.model.MeterState
 import com.example.model.MixerPreset
 import com.example.model.RecordingState
+import com.example.model.UsbAudioStatus
+import com.example.model.VirtualCableState
 import com.example.ui.theme.ChassisDark
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.KnobCyan
@@ -832,21 +837,41 @@ private fun EqBandVerticalSlider(
                 .weight(1f)
                 .fillMaxWidth()
                 .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = { latestOnChange(0f) },
-                        onTap = { offset ->
-                            val usableH = (size.height - 20.dp.toPx()).coerceAtLeast(1f)
-                            val rel = 1f - ((offset.y - 10.dp.toPx()) / usableH).coerceIn(0f, 1f)
-                            latestOnChange(((rel * 24f) - 12f).coerceIn(-12f, 12f))
+                    var lastTapMs = 0L
+                    val touchSlopPx = 5.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        var currentDb = latestDb
+                        var movedDist = 0f
+                        val pad = 10.dp.toPx()
+                        val usableH = (size.height - pad * 2f).coerceAtLeast(1f)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (movedDist < touchSlopPx) {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (now - lastTapMs < 320L) {
+                                        latestOnChange(0f)
+                                        lastTapMs = 0L
+                                    } else {
+                                        lastTapMs = now
+                                        val rel = 1f - ((change.position.y - pad) / usableH).coerceIn(0f, 1f)
+                                        latestOnChange(((rel * 24f) - 12f).coerceIn(-12f, 12f))
+                                    }
+                                }
+                                break
+                            }
+                            val dy = change.positionChange().y
+                            movedDist += kotlin.math.abs(dy)
+                            if (dy != 0f) {
+                                change.consume()
+                                val deltaDb = (-dy / usableH) * 24f
+                                currentDb = (currentDb + deltaDb).coerceIn(-12f, 12f)
+                                latestOnChange(currentDb)
+                            }
                         }
-                    )
-                }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        change.consume()
-                        val usableH = (size.height - 20.dp.toPx()).coerceAtLeast(1f)
-                        val deltaDb = (-dragAmount / usableH) * 24f
-                        latestOnChange((latestDb + deltaDb).coerceIn(-12f, 12f))
                     }
                 }
         ) {
@@ -916,3 +941,310 @@ private fun EqBandVerticalSlider(
         )
     }
 }
+
+@Composable
+fun AsioVirtualCableDialog(
+    usbStatus: UsbAudioStatus,
+    virtualCable: VirtualCableState,
+    directMonitorEnabled: Boolean,
+    onToggleDirectMonitor: () -> Unit,
+    onUpdateVirtualCable: ((VirtualCableState) -> VirtualCableState) -> Unit,
+    onRescanDevices: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xFF212834), Color(0xFF10141B)))
+                )
+                .border(1.5.dp, KnobCyan.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ASIO VIRTUAL CABLE",
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        color = SilkScreenWhite
+                    )
+                    Text(
+                        text = "USB DAC / OTG AUTO-ROUTER & ANTI-MANTUL",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.5.sp,
+                        color = KnobCyan
+                    )
+                }
+                IconButton(
+                    onClick = onRescanDevices,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("rescan_usb_devices_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Scan USB OTG / DAC",
+                        tint = KnobCyan
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("close_asio_dialog_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close Virtual Cable",
+                        tint = SilkScreenMuted
+                    )
+                }
+            }
+
+            // Auto-detected USB OTG Soundcard & USB DAC Readout
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF070C10))
+                    .border(1.dp, Color(0xFF24303E), RoundedCornerShape(8.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LedDot(
+                        isOn = usbStatus.isUsbInputConnected,
+                        onColor = LedGreen,
+                        label = "IN: ${usbStatus.deviceName}",
+                        size = 7.dp
+                    )
+                    Text(
+                        text = if (usbStatus.inputChannelCount >= 2) "STEREO OTG (L/R)" else "MONO MIC",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.sp,
+                        color = if (usbStatus.isUsbInputConnected) LedGreen else LedAmber
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LedDot(
+                        isOn = usbStatus.isOutputUsbConnected,
+                        onColor = KnobCyan,
+                        label = "OUT: ${usbStatus.outputTypeLabel} (${usbStatus.outputDeviceName})",
+                        size = 7.dp
+                    )
+                    Text(
+                        text = "${usbStatus.outputSampleRateHz / 1000} kHz",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.sp,
+                        color = if (usbStatus.isOutputUsbConnected) KnobCyan else SilkScreenMuted
+                    )
+                }
+            }
+
+            // ASIO Buffer Size / Latency Selector
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "ASIO BUFFER LATENCY (ULTRA LOW)",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.5.sp,
+                    color = SilkScreenMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        64 to "64F (1.3ms)",
+                        128 to "128F (2.7ms)",
+                        256 to "256F (5.3ms)"
+                    ).forEach { (frames, title) ->
+                        HardwareLedButton(
+                            label = title,
+                            active = virtualCable.asioBufferFrames == frames,
+                            activeColor = KnobCyan,
+                            onClick = {
+                                onUpdateVirtualCable { it.copy(asioBufferFrames = frames) }
+                            },
+                            modifier = Modifier.weight(1f),
+                            height = 26.dp,
+                            fontSizeSp = 7.6f,
+                            testTag = "asio_buffer_$frames"
+                        )
+                    }
+                }
+            }
+
+            // Virtual Cable Matrix (Mix-Minus & Anti-Mantul Controls)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF0C1016))
+                    .border(1.dp, Color(0xFF28313E), RoundedCornerShape(8.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "MONITOR CABLE MATRIX",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.5.sp,
+                        color = SilkScreenWhite
+                    )
+                    HardwareLedButton(
+                        label = if (directMonitorEnabled) "D.MON: ON" else "D.MON: OFF",
+                        active = directMonitorEnabled,
+                        activeColor = LedGreen,
+                        onClick = onToggleDirectMonitor,
+                        height = 22.dp,
+                        fontSizeSp = 7.5f,
+                        testTag = "asio_dmon_toggle"
+                    )
+                }
+
+                VirtualCableRouteRow(
+                    title = "CH 1+2 VOCAL -> MONITOR",
+                    subtitle = "Kirim suara mic ke headset monitor",
+                    active = virtualCable.monitorVocalsCh1Ch2,
+                    activeColor = LedBlue,
+                    onClick = {
+                        onUpdateVirtualCable { it.copy(monitorVocalsCh1Ch2 = !it.monitorVocalsCh1Ch2) }
+                    },
+                    testTag = "vc_mon_vocals"
+                )
+
+                VirtualCableRouteRow(
+                    title = "CH 3 YOUTUBE -> MONITOR",
+                    subtitle = if (!virtualCable.monitorSystemCh3) {
+                        "MIX-MINUS AKTIF (Anti-Mantul ke headset)"
+                    } else {
+                        "Monitor CH3 ON (pakai utk MP3 lokal)"
+                    },
+                    active = virtualCable.monitorSystemCh3,
+                    activeColor = LedAmber,
+                    onClick = {
+                        onUpdateVirtualCable { it.copy(monitorSystemCh3 = !it.monitorSystemCh3) }
+                    },
+                    testTag = "vc_mon_ch3"
+                )
+
+                VirtualCableRouteRow(
+                    title = "STEREO FX -> MONITOR",
+                    subtitle = "Reverb L/R & Ping-Pong Echo di headset",
+                    active = virtualCable.monitorFxReturn,
+                    activeColor = KnobCyan,
+                    onClick = {
+                        onUpdateVirtualCable { it.copy(monitorFxReturn = !it.monitorFxReturn) }
+                    },
+                    testTag = "vc_mon_fx"
+                )
+
+                VirtualCableRouteRow(
+                    title = "USB HW MONITOR BYPASS",
+                    subtitle = "Mute vocal kering di app jika OTG ada monitor hardware",
+                    active = virtualCable.hardwareDirectBypass,
+                    activeColor = LedRed,
+                    onClick = {
+                        onUpdateVirtualCable { it.copy(hardwareDirectBypass = !it.hardwareDirectBypass) }
+                    },
+                    testTag = "vc_hw_bypass"
+                )
+
+                VirtualCableRouteRow(
+                    title = "ANTI-MANTUL AEC GUARD",
+                    subtitle = "Hardware echo canceler utk mic internal/TRRS",
+                    active = virtualCable.antiFeedbackAec,
+                    activeColor = LedGreen,
+                    onClick = {
+                        onUpdateVirtualCable { it.copy(antiFeedbackAec = !it.antiFeedbackAec) }
+                    },
+                    testTag = "vc_aec_guard"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirtualCableRouteRow(
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF121720))
+            .border(
+                1.dp,
+                if (active) activeColor.copy(alpha = 0.6f) else Color(0xFF28303D),
+                RoundedCornerShape(6.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 8.8.sp,
+                color = if (active) SilkScreenWhite else SilkScreenMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 7.4.sp,
+                color = if (active) activeColor else SilkScreenMuted.copy(alpha = 0.75f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        HardwareLedButton(
+            label = if (active) "ON" else "OFF",
+            active = active,
+            activeColor = activeColor,
+            onClick = onClick,
+            height = 22.dp,
+            fontSizeSp = 7.5f
+        )
+    }
+}
+

@@ -14,6 +14,7 @@ import com.example.model.MeterState
 import com.example.model.MixerPreset
 import com.example.model.RecordingState
 import com.example.model.UsbAudioStatus
+import com.example.model.VirtualCableState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,8 +31,10 @@ data class MixerUiState(
     val ch3: ChannelState,
     val ch4: ChannelState,
     val master: MasterState,
+    val virtualCable: VirtualCableState = VirtualCableState(),
     val recording: RecordingState = RecordingState(),
     val showPresetsModal: Boolean = false,
+    val showVirtualCableModal: Boolean = false,
     val activeEqChannelId: Int? = null,
     val showFloatingOverlay: Boolean = false,
     val isInPipMode: Boolean = false,
@@ -48,6 +51,7 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val initialPresets = presetRepo.getAllPresets()
     private val firstPreset = initialPresets.first()
+    private val initialVirtualCable = presetRepo.loadVirtualCableState()
 
     private val _uiState = MutableStateFlow(
         MixerUiState(
@@ -57,7 +61,8 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
             ch2 = firstPreset.ch2,
             ch3 = firstPreset.ch3,
             ch4 = firstPreset.ch4,
-            master = firstPreset.master.copy(directMonitorEnabled = false)
+            master = firstPreset.master.copy(directMonitorEnabled = false),
+            virtualCable = initialVirtualCable
         )
     )
     val uiState: StateFlow<MixerUiState> = _uiState.asStateFlow()
@@ -84,7 +89,7 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun syncEngineParams() {
         val s = _uiState.value
-        audioEngine.updateParameters(s.ch1, s.ch2, s.ch3, s.ch4, s.master)
+        audioEngine.updateParameters(s.ch1, s.ch2, s.ch3, s.ch4, s.master, s.virtualCable)
     }
 
     fun updateChannel1(transform: (ChannelState) -> ChannelState) {
@@ -191,6 +196,26 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePresetsModal(show: Boolean) {
         _uiState.update { it.copy(showPresetsModal = show) }
+    }
+
+    fun toggleVirtualCableModal(show: Boolean) {
+        if (show) audioEngine.refreshAudioDevices()
+        _uiState.update { it.copy(showVirtualCableModal = show) }
+    }
+
+    fun updateVirtualCable(transform: (VirtualCableState) -> VirtualCableState) {
+        _uiState.update { s ->
+            val updated = transform(s.virtualCable)
+            presetRepo.saveVirtualCableState(updated)
+            s.copy(virtualCable = updated)
+        }
+        syncEngineParams()
+    }
+
+    fun rescanUsbDevices() {
+        audioEngine.refreshAudioDevices()
+        val u = audioEngine.usbStatus.value
+        showBanner("IN: ${u.deviceName} • OUT: ${u.outputTypeLabel} (${u.outputDeviceName})")
     }
 
     fun openEqModal(channelId: Int?) {

@@ -1,11 +1,12 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -110,51 +112,92 @@ fun RotaryKnob(
     modifier: Modifier = Modifier,
     knobSize: Dp = 36.dp,
     glowRing: Boolean = false,
+    indicatorLit: Boolean? = null,
+    indicatorColor: Color = capColor,
+    compactText: Boolean = false,
     testTag: String = ""
 ) {
     val norm = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
     val latestValue by rememberUpdatedState(value)
     val latestOnChange by rememberUpdatedState(onValueChange)
+    val labelSp = if (compactText) 6.sp else 6.8.sp
+    val valueSp = if (compactText) 6.sp else 6.8.sp
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .pointerInput(range) {
-                detectTapGestures(
-                    onDoubleTap = { latestOnChange(defaultValue) }
-                )
-            }
-            .pointerInput(range) {
+            .pointerInput(range, defaultValue) {
+                var lastTapMs = 0L
+                val touchSlopPx = 6.dp.toPx()
                 val span = range.endInclusive - range.start
-                detectVerticalDragGestures { change, dragAmount ->
-                    change.consume()
-                    val delta = (-dragAmount / 180f) * span
-                    val updated = (latestValue + delta).coerceIn(range.start, range.endInclusive)
-                    latestOnChange(updated)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var currentVal = latestValue
+                    var movedDist = 0f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (movedDist < touchSlopPx) {
+                                val now = SystemClock.uptimeMillis()
+                                if (now - lastTapMs < 320L) {
+                                    latestOnChange(defaultValue)
+                                    lastTapMs = 0L
+                                } else {
+                                    lastTapMs = now
+                                }
+                            }
+                            break
+                        }
+                        val deltaOffset = change.positionChange()
+                        movedDist += deltaOffset.getDistance()
+                        if (deltaOffset.x != 0f || deltaOffset.y != 0f) {
+                            change.consume()
+                            val rawDelta = (-deltaOffset.y + deltaOffset.x * 0.65f) / 135f
+                            currentVal = (currentVal + rawDelta * span).coerceIn(range.start, range.endInclusive)
+                            latestOnChange(currentVal)
+                        }
+                    }
                 }
             }
-            .padding(vertical = 1.dp)
+            .padding(vertical = if (compactText) 0.dp else 1.dp)
     ) {
-        Text(
-            text = label,
-            fontFamily = SpaceGroteskFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 7.sp,
-            color = SilkScreenMuted,
-            letterSpacing = 0.2.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Clip
-        )
-        Spacer(Modifier.height(1.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (indicatorLit != null) {
+                Box(
+                    modifier = Modifier
+                        .size(4.5.dp)
+                        .clip(CircleShape)
+                        .background(if (indicatorLit) indicatorColor else LedOff)
+                        .border(0.5.dp, Color.Black.copy(alpha = 0.7f), CircleShape)
+                )
+            }
+            Text(
+                text = label,
+                fontFamily = SpaceGroteskFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = labelSp,
+                color = SilkScreenMuted,
+                letterSpacing = 0.1.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
+        }
+        Spacer(Modifier.height(if (compactText) 0.5.dp else 1.dp))
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(knobSize + 6.dp)
+            modifier = Modifier.size(knobSize + 5.dp)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val outerRadius = (knobSize.toPx() / 2f)
-                val ringRadius = outerRadius + 3.5.dp.toPx()
+                val ringRadius = outerRadius + 3.dp.toPx()
 
                 // Scale tick dots around 270 deg sweep (-225 deg to +45 deg)
                 val tickCount = 9
@@ -261,9 +304,10 @@ fun RotaryKnob(
         Text(
             text = valueFormatter(value),
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 7.sp,
+            fontSize = valueSp,
             color = SilkScreenWhite.copy(alpha = 0.85f),
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -285,29 +329,48 @@ fun VerticalFader(
             .width(28.dp)
             .fillMaxHeight()
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onDoubleTap = { latestOnChange(0.78f) },
-                    onTap = { offset ->
-                        val usableH = (size.height - 28.dp.toPx()).coerceAtLeast(1f)
-                        val rel = 1f - ((offset.y - 14.dp.toPx()) / usableH).coerceIn(0f, 1f)
-                        latestOnChange(rel)
+                var lastTapMs = 0L
+                val touchSlopPx = 5.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var currentVal = latestValue
+                    var movedDist = 0f
+                    val trackPad = 12.dp.toPx()
+                    val usableH = (size.height - trackPad * 2f).coerceAtLeast(1f)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (movedDist < touchSlopPx) {
+                                val now = SystemClock.uptimeMillis()
+                                if (now - lastTapMs < 320L) {
+                                    latestOnChange(0.78f)
+                                    lastTapMs = 0L
+                                } else {
+                                    lastTapMs = now
+                                    val rel = 1f - ((change.position.y - trackPad) / usableH).coerceIn(0f, 1f)
+                                    latestOnChange(rel)
+                                }
+                            }
+                            break
+                        }
+                        val dy = change.positionChange().y
+                        movedDist += kotlin.math.abs(dy)
+                        if (dy != 0f) {
+                            change.consume()
+                            currentVal = (currentVal - dy / usableH).coerceIn(0f, 1f)
+                            latestOnChange(currentVal)
+                        }
                     }
-                )
-            }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures { change, dragAmount ->
-                    change.consume()
-                    val usableH = (size.height - 28.dp.toPx()).coerceAtLeast(1f)
-                    val delta = -dragAmount / usableH
-                    latestOnChange((latestValue + delta).coerceIn(0f, 1f))
                 }
             },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val centerX = size.width / 2f
-            val trackTop = 14.dp.toPx()
-            val trackBottom = size.height - 14.dp.toPx()
+            val trackTop = 12.dp.toPx()
+            val trackBottom = size.height - 12.dp.toPx()
             val trackHeight = (trackBottom - trackTop).coerceAtLeast(1f)
 
             // Precision dB scale markings along sides
@@ -520,30 +583,43 @@ fun HardwareLedButton(
 fun DirectMonitorToggleSwitch(
     enabled: Boolean,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .testTag("direct_monitor_switch")
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(5.dp))
             .background(Color(0xFF111419))
-            .border(1.dp, Color(0xFF333B48), RoundedCornerShape(6.dp))
+            .border(1.dp, if (enabled) Color(0xFF00E676).copy(alpha = 0.6f) else Color(0xFF333B48), RoundedCornerShape(5.dp))
             .clickable(onClick = onToggle)
-            .padding(horizontal = 6.dp, vertical = 5.dp)
+            .padding(horizontal = 4.dp, vertical = if (compact) 2.5.dp else 4.dp)
     ) {
-        Text(
-            text = "D.MON",
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 7.5.sp,
-            color = SilkScreenMuted
-        )
-        Spacer(Modifier.height(3.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "D.MON",
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (compact) 6.2.sp else 7.sp,
+                color = SilkScreenMuted
+            )
+            Text(
+                text = if (enabled) "ON" else "OFF",
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (compact) 6.2.sp else 7.sp,
+                color = if (enabled) Color(0xFF00E676) else SilkScreenMuted
+            )
+        }
+        Spacer(Modifier.height(if (compact) 2.dp else 3.dp))
         Box(
             modifier = Modifier
-                .width(34.dp)
-                .height(18.dp)
+                .width(32.dp)
+                .height(if (compact) 14.dp else 16.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(if (enabled) Color(0xFF103625) else Color(0xFF0A0C0F))
                 .border(1.dp, if (enabled) Color(0xFF00E676) else Color(0xFF3C4452), RoundedCornerShape(9.dp))
@@ -552,7 +628,7 @@ fun DirectMonitorToggleSwitch(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(if (enabled) 16.dp.roundToPx() else 0, 0) }
-                    .size(12.dp)
+                    .size(if (compact) 10.dp else 12.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
@@ -562,14 +638,6 @@ fun DirectMonitorToggleSwitch(
                     )
             )
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = if (enabled) "ON" else "OFF",
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 7.sp,
-            color = if (enabled) Color(0xFF00E676) else SilkScreenMuted
-        )
     }
 }
 
@@ -579,6 +647,7 @@ fun MiniSevenBandEqButton(
     accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     testTag: String = ""
 ) {
     val bandColors = listOf(
@@ -595,14 +664,14 @@ fun MiniSevenBandEqButton(
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 46.dp)
+            .defaultMinSize(minHeight = if (compact) 32.dp else 40.dp)
             .clip(RoundedCornerShape(5.dp))
             .background(
                 Brush.verticalGradient(listOf(Color(0xFF0B0E13), Color(0xFF121720)))
             )
             .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 3.dp)
+            .padding(horizontal = 3.dp, vertical = if (compact) 2.dp else 3.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -613,22 +682,22 @@ fun MiniSevenBandEqButton(
                 text = "7-EQ",
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 6.8.sp,
+                fontSize = 6.5.sp,
                 color = accentColor
             )
             Text(
                 text = "EDIT",
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 5.8.sp,
+                fontSize = 5.5.sp,
                 color = SilkScreenMuted
             )
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(1.dp))
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(if (compact) 18.dp else 23.dp)
         ) {
             val midY = size.height / 2f
             drawLine(

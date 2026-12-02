@@ -411,6 +411,65 @@ class AnalogTubeWarmth(sampleRate: Float = 48000f) {
 }
 
 /**
+ * Studio Subwoofer & Sub-Bass Psychoacoustic Processor (zero allocations per sample).
+ *
+ * Extracts mono-coherent low end below [cutoffHz] (60–130 Hz), removes subsonic < 32 Hz rumble
+ * that wastes headroom, adds controlled even/odd low-end punch & harmonic weight (audible even
+ * on smaller transducers and massive on external subwoofers/USB DACs), and blends smoothly back
+ * into L/R with phase coherence before the stereo master limiter.
+ */
+class StudioSubwooferProcessor(sampleRate: Float = 48000f) {
+    private val subLpf1 = BiquadFilter(sampleRate)
+    private val subLpf2 = BiquadFilter(sampleRate)
+    private val subsonicHpf = BiquadFilter(sampleRate).apply { setHighPass(32f, 0.707f) }
+    private val punchShelf = BiquadFilter(sampleRate).apply { setPeaking(62f, 3.0f, 0.95f) }
+
+    private var lastCutoffHz = Float.NaN
+    var outLeft: Float = 0f
+        private set
+    var outRight: Float = 0f
+        private set
+    var isSubActive: Boolean = false
+        private set
+
+    fun process(
+        left: Float,
+        right: Float,
+        enabled: Boolean,
+        level: Float,
+        cutoffHz: Float
+    ) {
+        if (!enabled || level <= 0.01f) {
+            outLeft = left
+            outRight = right
+            isSubActive = false
+            return
+        }
+
+        val clampedCutoff = cutoffHz.coerceIn(60f, 130f)
+        if (clampedCutoff != lastCutoffHz) {
+            subLpf1.setLowPass(clampedCutoff, 0.707f)
+            subLpf2.setLowPass(clampedCutoff, 0.707f)
+            lastCutoffHz = clampedCutoff
+        }
+
+        // Mono sum for tight, phase-coherent center sub-bass
+        val monoLowSrc = (left + right) * 0.5f
+        var sub = subLpf2.process(subLpf1.process(monoLowSrc))
+        sub = subsonicHpf.process(sub)
+        sub = punchShelf.process(sub)
+
+        // Musical soft saturation generates warm 2nd/3rd harmonics without harsh clipping
+        val drive = 1.0f + level.coerceIn(0f, 1f) * 1.45f
+        val warmSub = tanh(sub * drive) * (level.coerceIn(0f, 1f) * 0.85f)
+
+        isSubActive = abs(warmSub) > 0.015f
+        outLeft = left + warmSub
+        outRight = right + warmSub
+    }
+}
+
+/**
  * True-Stereo Wide Studio Reverb + Ping-Pong Echo FX Bus (zero allocations per sample).
  *
  * Uses dual decorrelated comb/allpass banks + pre-delay + Mid/Side stereo spreading

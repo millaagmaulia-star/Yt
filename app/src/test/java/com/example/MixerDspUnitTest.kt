@@ -7,6 +7,7 @@ import com.example.audio.NoiseGate
 import com.example.audio.SevenBandEq
 import com.example.audio.StudioCompressor
 import com.example.audio.StudioFxBus
+import com.example.audio.StudioSubwooferProcessor
 import com.example.audio.ThreeBandEq
 import com.example.audio.VocalClaritySculpt
 import com.example.audio.faderToLinear
@@ -125,5 +126,31 @@ class MixerDspUnitTest {
             }
         }
         assertTrue("Expected 1kHz +6dB boost ($boostedEnergy) > flat ($flatEnergy)", boostedEnergy > flatEnergy * 2.0)
+    }
+
+    @Test
+    fun subwooferEnhancesLowEndWhenEnabledAndBypassesCleanlyWhenDisabled() {
+        val subBypass = StudioSubwooferProcessor(48000f)
+        val subActive = StudioSubwooferProcessor(48000f)
+
+        var bypassEnergy = 0.0
+        var activeEnergy = 0.0
+        for (i in 0 until 2400) {
+            val s = 0.25f * kotlin.math.sin(2.0 * Math.PI * 65.0 * i / 48000.0).toFloat()
+            subBypass.process(s, s, enabled = false, level = 0.7f, cutoffHz = 95f)
+            subActive.process(s, s, enabled = true, level = 0.7f, cutoffHz = 95f)
+
+            assertTrue(subBypass.outLeft.isFinite() && subBypass.outRight.isFinite())
+            assertTrue(subActive.outLeft.isFinite() && subActive.outRight.isFinite())
+            assertFalse(subBypass.isSubActive)
+            assertEquals(s, subBypass.outLeft, 0.0001f)
+
+            if (i > 400) {
+                bypassEnergy += subBypass.outLeft * subBypass.outLeft
+                activeEnergy += subActive.outLeft * subActive.outLeft
+            }
+        }
+        assertTrue(subActive.isSubActive)
+        assertTrue("Expected subwoofer active energy ($activeEnergy) > bypass ($bypassEnergy)", activeEnergy > bypassEnergy * 1.4)
     }
 }

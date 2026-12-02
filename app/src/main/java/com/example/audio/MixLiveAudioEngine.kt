@@ -12,6 +12,7 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.projection.MediaProjection
 import android.net.Uri
 import android.os.Build
@@ -24,6 +25,7 @@ import com.example.model.ChannelType
 import com.example.model.MasterState
 import com.example.model.MeterState
 import com.example.model.UsbAudioStatus
+import com.example.model.VirtualCableState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,8 +39,7 @@ import kotlin.math.sin
 
 class MixLiveAudioEngine(private val context: Context) {
     private val sampleRate = 48000
-    // 128 frames (~2.67 ms at 48kHz) minimizes direct-monitor latency to eliminate slapback echo
-    private val framesPerBlock = 128
+    private val maxFramesPerBlock = 256
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val wavRecorder = WavRecorder(context, sampleRate)
@@ -67,6 +68,9 @@ class MixLiveAudioEngine(private val context: Context) {
 
     @Volatile
     private var masterState = MasterState(directMonitorEnabled = false)
+
+    @Volatile
+    private var virtualCableState = VirtualCableState()
 
     @Volatile
     private var isEngineRunning = false
@@ -111,45 +115,63 @@ class MixLiveAudioEngine(private val context: Context) {
         refreshAudioDevices()
     }
 
+    private fun isUsbDevice(device: AudioDeviceInfo): Boolean {
+        return device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+            device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            device.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+    }
+
     fun refreshAudioDevices() {
         val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
 
-        val usbInput = inputs.firstOrNull { device ->
-            device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                device.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
-        }
+        // Prefer dedicated USB OTG interface/soundcard over headset/built-in mic
+        val usbInput = inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
+            ?: inputs.firstOrNull { isUsbDevice(it) }
         val headsetInput = inputs.firstOrNull { device ->
             device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
         }
         preferredInputDevice = usbInput ?: headsetInput
 
-        val usbOutput = outputs.firstOrNull { device ->
-            device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                device.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
-        }
+        // Auto-detect USB DAC / USB OTG Soundcard outputs, preferring TYPE_USB_DEVICE (Hi-Fi DAC / OTG Soundcard)
+        val usbOutput = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
+            ?: outputs.firstOrNull { isUsbDevice(it) }
         val wiredHeadphones = outputs.firstOrNull { device ->
             device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                device.type == AudioDeviceInfo.TYPE_LINE_ANALOG
         }
         preferredOutputDevice = usbOutput ?: wiredHeadphones
 
-        if (usbInput != null) {
-            val maxChannels = usbInput.channelCounts.maxOrNull() ?: 2
-            _usbStatus.value = UsbAudioStatus(
-                isUsbConnected = true,
-                deviceName = usbInput.productName?.toString()?.uppercase()?.take(20) ?: "USB OTG INTERFACE",
-                inputChannelCount = maxChannels.coerceAtLeast(1)
-            )
-        } else {
-            _usbStatus.value = UsbAudioStatus(
-                isUsbConnected = false,
-                deviceName = if (headsetInput != null) "HEADSET MIC" else "INTERNAL MIC",
-                inputChannelCount = 1
-            )
+        val inName = usbInput?.productName?.toString()?.trim()?.uppercase()?.take(16)
+            ?: if (headsetInput != null) "HEADSET MIC" else "INTERNAL MIC"
+        val outName = usbOutput?.productName?.toString()?.trim()?.uppercase()?.take(16)
+            ?: wiredHeadphones?.productName?.toString()?.trim()?.uppercase()?.take(16)
+            ?: "SPEAKER"
+
+        val outTypeLabel = when {
+            usbOutput != null && usbInput != null -> "USB OTG"
+            usbOutput != null -> "USB DAC"
+            wiredHeadphones != null -> "HEADSET"
+            else -> "SPEAKER"
         }
+
+        val outSampleRate = (usbOutput?.sampleRates?.maxOrNull()
+            ?: wiredHeadphones?.sampleRates?.maxOrNull()
+            ?: sampleRate).coerceAtLeast(44100)
+
+        val maxInputChannels = usbInput?.channelCounts?.maxOrNull() ?: 1
+
+        _usbStatus.value = UsbAudioStatus(
+            isUsbConnected = (usbInput != null || usbOutput != null),
+            isUsbInputConnected = usbInput != null,
+            isOutputUsbConnected = usbOutput != null,
+            deviceName = inName.ifEmpty { "USB OTG" },
+            outputDeviceName = outName.ifEmpty { outTypeLabel },
+            outputTypeLabel = outTypeLabel,
+            inputChannelCount = maxInputChannels.coerceAtLeast(1),
+            outputSampleRateHz = outSampleRate
+        )
         deviceRoutingVersion++
     }
 
@@ -158,13 +180,21 @@ class MixLiveAudioEngine(private val context: Context) {
         ch2: ChannelState,
         ch3: ChannelState,
         ch4: ChannelState,
-        master: MasterState
+        master: MasterState,
+        virtualCable: VirtualCableState = virtualCableState
     ) {
+        val prevVc = this.virtualCableState
         this.ch1State = ch1
         this.ch2State = ch2
         this.ch3State = ch3
         this.ch4State = ch4
         this.masterState = master
+        this.virtualCableState = virtualCable
+        if (prevVc.asioBufferFrames != virtualCable.asioBufferFrames ||
+            prevVc.antiFeedbackAec != virtualCable.antiFeedbackAec
+        ) {
+            deviceRoutingVersion++
+        }
     }
 
     fun startAudioEngine(micPermissionGranted: Boolean) {
@@ -319,18 +349,32 @@ class MixLiveAudioEngine(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun createMicAudioRecord(): Pair<AudioRecord?, Boolean> {
-        if (!hasMicPermission) return null to false
-        val preferredSource = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            MediaRecorder.AudioSource.UNPROCESSED
-        } else {
-            MediaRecorder.AudioSource.VOICE_RECOGNITION
+    private fun createMicAudioRecord(blockFrames: Int, useAec: Boolean): Triple<AudioRecord?, Boolean, AcousticEchoCanceler?> {
+        if (!hasMicPermission) return Triple(null, false, null)
+        val usb = _usbStatus.value
+        val shouldUseAec = useAec && !usb.isUsbInputConnected
+        val preferredSource = when {
+            shouldUseAec -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N -> MediaRecorder.AudioSource.UNPROCESSED
+            else -> MediaRecorder.AudioSource.VOICE_RECOGNITION
         }
 
-        // Only open stereo input when a multi-channel USB OTG soundcard is connected,
+        fun attachAec(sessionId: Int): AcousticEchoCanceler? {
+            if (!shouldUseAec) return null
+            return try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    AcousticEchoCanceler.create(sessionId)?.apply {
+                        enabled = true
+                    }
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        // Only open stereo input when a multi-channel USB OTG soundcard input is connected,
         // preventing single-mic phone/TRRS headsets from duplicating mono mic into Ch 1 + Ch 2
-        val usb = _usbStatus.value
-        if (usb.isUsbConnected && usb.inputChannelCount >= 2) {
+        if (usb.isUsbInputConnected && usb.inputChannelCount >= 2) {
             val stereoMin = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_STEREO,
@@ -343,12 +387,12 @@ class MixLiveAudioEngine(private val context: Context) {
                         sampleRate,
                         AudioFormat.CHANNEL_IN_STEREO,
                         AudioFormat.ENCODING_PCM_16BIT,
-                        max(stereoMin, framesPerBlock * 8)
+                        max(stereoMin, blockFrames * 8)
                     )
                     if (rec.state == AudioRecord.STATE_INITIALIZED) {
                         preferredInputDevice?.let { rec.setPreferredDevice(it) }
                         rec.startRecording()
-                        return rec to true
+                        return Triple(rec, true, null)
                     }
                     rec.release()
                 } catch (_: Exception) {
@@ -368,27 +412,28 @@ class MixLiveAudioEngine(private val context: Context) {
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    max(monoMin, framesPerBlock * 4)
+                    max(monoMin, blockFrames * 4)
                 )
                 if (rec.state == AudioRecord.STATE_INITIALIZED) {
                     preferredInputDevice?.let { rec.setPreferredDevice(it) }
+                    val aec = attachAec(rec.audioSessionId)
                     rec.startRecording()
-                    return rec to false
+                    return Triple(rec, false, aec)
                 }
                 rec.release()
             } catch (_: Exception) {
             }
         }
-        return null to false
+        return Triple(null, false, null)
     }
 
-    private fun createMonitorAudioTrack(): AudioTrack? {
+    private fun createMonitorAudioTrack(blockFrames: Int): AudioTrack? {
         return try {
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(framesPerBlock * 4)
+            ).coerceAtLeast(blockFrames * 4)
 
             val attrBuilder = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -422,10 +467,12 @@ class MixLiveAudioEngine(private val context: Context) {
     }
 
     private fun runDspLoop() {
-        var (micRecord, isMicStereo) = createMicAudioRecord()
-        var monitorTrack = createMonitorAudioTrack()
+        var activeVc = virtualCableState
+        var activeBlockFrames = activeVc.asioBufferFrames.coerceIn(64, maxFramesPerBlock)
+        var (micRecord, isMicStereo, micAec) = createMicAudioRecord(activeBlockFrames, activeVc.antiFeedbackAec)
+        var monitorTrack = createMonitorAudioTrack(activeBlockFrames)
 
-        val micShortBuf = ShortArray(framesPerBlock * 2)
+        val micShortBuf = ShortArray(maxFramesPerBlock * 2)
         val sysDrainChunkFrames = 512
         val sysShortBuf = ShortArray(sysDrainChunkFrames * 2)
         val sysRingCapacityFrames = 4096
@@ -433,7 +480,8 @@ class MixLiveAudioEngine(private val context: Context) {
         var sysRingReadFrame = 0
         var sysRingWriteFrame = 0
         var sysRingFrames = 0
-        val outShortBuf = ShortArray(framesPerBlock * 2)
+        val outShortBuf = ShortArray(maxFramesPerBlock * 2)
+        val monitorShortBuf = ShortArray(maxFramesPerBlock * 2)
 
         // Channel 1 DSP chain (7-Band EQ + broadcast vocal clarity sculpting)
         val ch1Hpf = BiquadFilter(sampleRate.toFloat()).apply { setHighPass(80f, 0.707f) }
@@ -462,9 +510,10 @@ class MixLiveAudioEngine(private val context: Context) {
         val ch4EqR = SevenBandEq(sampleRate.toFloat())
         val ch4Comp = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 8f, releaseMs = 110f)
 
-        // True-Stereo Wide FX Bus & Master Warmth + Stereo-Linked Master Brickwall Limiter
+        // True-Stereo Wide FX Bus + Master Warmth + Studio Subwoofer + Stereo-Linked Master Limiter
         val fxBus = StudioFxBus(sampleRate)
         val warmth = AnalogTubeWarmth(sampleRate.toFloat())
+        val subwoofer = StudioSubwooferProcessor(sampleRate.toFloat())
         val masterLimiter = StudioCompressor(sampleRate.toFloat(), ratio = 20f, attackMs = 1f, releaseMs = 50f)
 
         // Sidechain envelope follower
@@ -486,11 +535,21 @@ class MixLiveAudioEngine(private val context: Context) {
 
         while (isEngineRunning) {
             try {
-                // Reopen mic / reroute output if permission changed or USB OTG / headset was plugged/unplugged
+                // Reopen mic / reroute output if permission changed, ASIO buffer changed, or USB OTG / DAC was plugged/unplugged
                 val currentDeviceVersion = deviceRoutingVersion
+                val latestVc = virtualCableState
                 if ((hasMicPermission && (!lastPermissionCheck || micRecord == null)) ||
-                    (currentDeviceVersion != lastDeviceVersion)
+                    (currentDeviceVersion != lastDeviceVersion) ||
+                    (latestVc.asioBufferFrames != activeBlockFrames)
                 ) {
+                    val bufferSizeChanged = latestVc.asioBufferFrames != activeBlockFrames
+                    activeVc = latestVc
+                    activeBlockFrames = latestVc.asioBufferFrames.coerceIn(64, maxFramesPerBlock)
+                    try {
+                        micAec?.release()
+                    } catch (_: Exception) {
+                    }
+                    micAec = null
                     try {
                         micRecord?.stop()
                     } catch (_: Exception) {
@@ -499,16 +558,28 @@ class MixLiveAudioEngine(private val context: Context) {
                         micRecord?.release()
                     } catch (_: Exception) {
                     }
-                    val pair = createMicAudioRecord()
-                    micRecord = pair.first
-                    isMicStereo = pair.second
-                    if (monitorTrack == null) {
-                        monitorTrack = createMonitorAudioTrack()
+                    val triple = createMicAudioRecord(activeBlockFrames, latestVc.antiFeedbackAec)
+                    micRecord = triple.first
+                    isMicStereo = triple.second
+                    micAec = triple.third
+
+                    if (monitorTrack == null || bufferSizeChanged) {
+                        try {
+                            monitorTrack?.stop()
+                        } catch (_: Exception) {
+                        }
+                        try {
+                            monitorTrack?.release()
+                        } catch (_: Exception) {
+                        }
+                        monitorTrack = createMonitorAudioTrack(activeBlockFrames)
                         wasMonitorActive = false
-                    }
-                    try {
-                        monitorTrack?.setPreferredDevice(preferredOutputDevice)
-                    } catch (_: Exception) {
+                    } else {
+                        // Immediately route existing AudioTrack to newly plugged USB DAC / OTG Soundcard (or null for default speaker)
+                        try {
+                            monitorTrack?.setPreferredDevice(preferredOutputDevice)
+                        } catch (_: Exception) {
+                        }
                     }
                     lastPermissionCheck = hasMicPermission
                     lastDeviceVersion = currentDeviceVersion
@@ -519,9 +590,10 @@ class MixLiveAudioEngine(private val context: Context) {
                 val c3 = ch3State
                 val c4 = ch4State
                 val m = masterState
+                val vc = virtualCableState
 
                 if (monitorTrack == null && m.directMonitorEnabled) {
-                    monitorTrack = createMonitorAudioTrack()
+                    monitorTrack = createMonitorAudioTrack(activeBlockFrames)
                     wasMonitorActive = false
                 }
 
@@ -579,7 +651,7 @@ class MixLiveAudioEngine(private val context: Context) {
                 val pan2R = sin(pan2Angle)
 
                 val micSamplesRead = if (micRecord != null) {
-                    val needed = if (isMicStereo) framesPerBlock * 2 else framesPerBlock
+                    val needed = if (isMicStereo) activeBlockFrames * 2 else activeBlockFrames
                     try {
                         val readCount = micRecord.read(micShortBuf, 0, needed)
                         if (readCount < 0) {
@@ -667,8 +739,13 @@ class MixLiveAudioEngine(private val context: Context) {
                 var blockPeakMR = 0f
                 var blockDuckDb = 0f
                 var ch1ScActiveBlock = false
+                var subActiveBlock = false
 
-                for (i in 0 until framesPerBlock) {
+                val monDryVocalWeight = if (vc.monitorVocalsCh1Ch2 && !vc.hardwareDirectBypass) 1f else 0f
+                val monSysWeight = if (vc.monitorSystemCh3) 1f else 0f
+                val monFxWeight = if (vc.monitorFxReturn) 1f else 0f
+
+                for (i in 0 until activeBlockFrames) {
                     val rawL: Float
                     val rawR: Float
                     if (micSamplesRead > 0) {
@@ -786,6 +863,20 @@ class MixLiveAudioEngine(private val context: Context) {
                     var masterL = warmth.processLeft(post4L + fxBus.outLeft, m.warmthEnabled)
                     var masterR = warmth.processRight(post4R + fxBus.outRight, m.warmthEnabled)
 
+                    // Studio Subwoofer crossover enhancement before brickwall limiter
+                    subwoofer.process(
+                        left = masterL,
+                        right = masterR,
+                        enabled = m.subwooferEnabled,
+                        level = m.subwooferLevel,
+                        cutoffHz = m.subwooferFreqHz
+                    )
+                    masterL = subwoofer.outLeft
+                    masterR = subwoofer.outRight
+                    if (subwoofer.isSubActive) {
+                        subActiveBlock = true
+                    }
+
                     // Stereo-linked master limiter preserves phantom vocal center during limiting
                     val limiterGain = masterLimiter.computeStereoGain(
                         masterL,
@@ -806,16 +897,26 @@ class MixLiveAudioEngine(private val context: Context) {
                     val pcmR = (masterR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
                     outShortBuf[i * 2] = pcmL
                     outShortBuf[i * 2 + 1] = pcmR
+
+                    // Separate Virtual Cable Monitor Bus (Mix-Minus prevents YouTube/OTG hardware doubling)
+                    val monBusL = ((post1 * pan1L + post2 * pan2L) * monDryVocalWeight + post3L * monSysWeight) *
+                        c4.gain * (if (ch4Audible) fader4 else 0f) + fxBus.outLeft * monFxWeight
+                    val monBusR = ((post1 * pan1R + post2 * pan2R) * monDryVocalWeight + post3R * monSysWeight) *
+                        c4.gain * (if (ch4Audible) fader4 else 0f) + fxBus.outRight * monFxWeight
+                    val monL = (monBusL * limiterGain * faderMaster).coerceIn(-0.999f, 0.999f)
+                    val monR = (monBusR * limiterGain * faderMaster).coerceIn(-0.999f, 0.999f)
+                    monitorShortBuf[i * 2] = (monL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    monitorShortBuf[i * 2 + 1] = (monR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
                 }
 
                 if (wavRecorder.isRecording) {
-                    wavRecorder.writeStereoSamples(outShortBuf, framesPerBlock * 2)
+                    wavRecorder.writeStereoSamples(outShortBuf, activeBlockFrames * 2)
                 }
 
                 val activeTrack = monitorTrack
                 if (m.directMonitorEnabled && activeTrack != null) {
                     try {
-                        val written = activeTrack.write(outShortBuf, 0, framesPerBlock * 2, AudioTrack.WRITE_NON_BLOCKING)
+                        val written = activeTrack.write(monitorShortBuf, 0, activeBlockFrames * 2, AudioTrack.WRITE_NON_BLOCKING)
                         if (written < 0) {
                             try {
                                 activeTrack.stop()
@@ -867,14 +968,18 @@ class MixLiveAudioEngine(private val context: Context) {
                         masterLeftLevel = meterMasterL,
                         masterRightLevel = meterMasterR,
                         limiterActive = masterLimiter.isCompressing,
+                        subwooferActive = subActiveBlock,
                         sidechainDuckingDb = blockDuckDb
                     )
                 }
 
                 if (micRecord == null) {
                     try {
-                        // ~2.66ms block interval matching 128 frames @ 48kHz when mic is absent
-                        Thread.sleep(2, 660_000)
+                        // ~1.3ms..5.3ms block interval matching active ASIO buffer frames @ 48kHz
+                        val sleepNs = (activeBlockFrames * 1_000_000_000L) / sampleRate
+                        val ms = (sleepNs / 1_000_000L).coerceAtLeast(1L)
+                        val ns = (sleepNs % 1_000_000L).toInt().coerceIn(0, 999_999)
+                        Thread.sleep(ms, ns)
                     } catch (_: InterruptedException) {
                         break
                     }
@@ -890,6 +995,10 @@ class MixLiveAudioEngine(private val context: Context) {
             }
         }
 
+        try {
+            micAec?.release()
+        } catch (_: Exception) {
+        }
         try {
             micRecord?.stop()
         } catch (_: Exception) {

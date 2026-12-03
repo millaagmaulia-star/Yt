@@ -43,7 +43,7 @@ class MediaCaptureForegroundService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("mixLIVE Studio Engine")
             .setContentText("Real-time DSP & system audio routing active")
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mixlive)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .build()

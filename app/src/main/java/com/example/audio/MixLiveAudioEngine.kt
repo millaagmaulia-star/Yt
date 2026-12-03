@@ -353,10 +353,20 @@ class MixLiveAudioEngine(private val context: Context) {
         if (!hasMicPermission) return Triple(null, false, null)
         val usb = _usbStatus.value
         val shouldUseAec = useAec && !usb.isUsbInputConnected
-        val preferredSource = when {
-            shouldUseAec -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N -> MediaRecorder.AudioSource.UNPROCESSED
-            else -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+
+        val candidateSources = if (shouldUseAec) {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC
+            )
+        } else {
+            buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    add(MediaRecorder.AudioSource.UNPROCESSED)
+                }
+                add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                add(MediaRecorder.AudioSource.MIC)
+            }
         }
 
         fun attachAec(sessionId: Int): AcousticEchoCanceler? {
@@ -381,21 +391,23 @@ class MixLiveAudioEngine(private val context: Context) {
                 AudioFormat.ENCODING_PCM_16BIT
             )
             if (stereoMin > 0) {
-                try {
-                    val rec = AudioRecord(
-                        preferredSource,
-                        sampleRate,
-                        AudioFormat.CHANNEL_IN_STEREO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        max(stereoMin, blockFrames * 8)
-                    )
-                    if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                        preferredInputDevice?.let { rec.setPreferredDevice(it) }
-                        rec.startRecording()
-                        return Triple(rec, true, null)
+                for (source in candidateSources) {
+                    try {
+                        val rec = AudioRecord(
+                            source,
+                            sampleRate,
+                            AudioFormat.CHANNEL_IN_STEREO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            max(stereoMin, blockFrames * 8)
+                        )
+                        if (rec.state == AudioRecord.STATE_INITIALIZED) {
+                            preferredInputDevice?.let { rec.setPreferredDevice(it) }
+                            rec.startRecording()
+                            return Triple(rec, true, null)
+                        }
+                        rec.release()
+                    } catch (_: Exception) {
                     }
-                    rec.release()
-                } catch (_: Exception) {
                 }
             }
         }
@@ -406,22 +418,24 @@ class MixLiveAudioEngine(private val context: Context) {
             AudioFormat.ENCODING_PCM_16BIT
         )
         if (monoMin > 0) {
-            try {
-                val rec = AudioRecord(
-                    preferredSource,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    max(monoMin, blockFrames * 4)
-                )
-                if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                    preferredInputDevice?.let { rec.setPreferredDevice(it) }
-                    val aec = attachAec(rec.audioSessionId)
-                    rec.startRecording()
-                    return Triple(rec, false, aec)
+            for (source in candidateSources) {
+                try {
+                    val rec = AudioRecord(
+                        source,
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        max(monoMin, blockFrames * 4)
+                    )
+                    if (rec.state == AudioRecord.STATE_INITIALIZED) {
+                        preferredInputDevice?.let { rec.setPreferredDevice(it) }
+                        val aec = attachAec(rec.audioSessionId)
+                        rec.startRecording()
+                        return Triple(rec, false, aec)
+                    }
+                    rec.release()
+                } catch (_: Exception) {
                 }
-                rec.release()
-            } catch (_: Exception) {
             }
         }
         return Triple(null, false, null)
@@ -516,6 +530,16 @@ class MixLiveAudioEngine(private val context: Context) {
         val subwoofer = StudioSubwooferProcessor(sampleRate.toFloat())
         val masterLimiter = StudioCompressor(sampleRate.toFloat(), ratio = 20f, attackMs = 1f, releaseMs = 50f)
 
+        // Dedicated Monitor Bus DSP mirror (for Mix-Minus / HW Bypass / MP3 playback)
+        val ch4BoxCutMonL = BiquadFilter(sampleRate.toFloat()).apply { setPeaking(300f, -3f, 1.5f) }
+        val ch4BoxCutMonR = BiquadFilter(sampleRate.toFloat()).apply { setPeaking(300f, -3f, 1.5f) }
+        val ch4EqMonL = SevenBandEq(sampleRate.toFloat())
+        val ch4EqMonR = SevenBandEq(sampleRate.toFloat())
+        val ch4CompMon = StudioCompressor(sampleRate.toFloat(), ratio = 4f, attackMs = 8f, releaseMs = 110f)
+        val warmthMon = AnalogTubeWarmth(sampleRate.toFloat())
+        val subwooferMon = StudioSubwooferProcessor(sampleRate.toFloat())
+        val masterLimiterMon = StudioCompressor(sampleRate.toFloat(), ratio = 20f, attackMs = 1f, releaseMs = 50f)
+
         // Sidechain envelope follower
         var vocalSidechainEnv = 0f
         val scAttack = exp(-1f / (0.004f * sampleRate))
@@ -529,16 +553,19 @@ class MixLiveAudioEngine(private val context: Context) {
         var meterMasterL = 0f
         var meterMasterR = 0f
         var lastMeterEmitMs = 0L
+        var lastMicRetryMs = System.currentTimeMillis()
         var lastPermissionCheck = hasMicPermission
         var lastDeviceVersion = deviceRoutingVersion
         var wasMonitorActive = false
 
         while (isEngineRunning) {
             try {
-                // Reopen mic / reroute output if permission changed, ASIO buffer changed, or USB OTG / DAC was plugged/unplugged
+                // Reopen mic / reroute output if permission changed, ASIO buffer changed, USB plugged, or 1.5s retry elapsed
+                val loopNowMs = System.currentTimeMillis()
                 val currentDeviceVersion = deviceRoutingVersion
                 val latestVc = virtualCableState
-                if ((hasMicPermission && (!lastPermissionCheck || micRecord == null)) ||
+                val shouldRetryMic = micRecord == null && (loopNowMs - lastMicRetryMs >= 1500L)
+                if ((hasMicPermission && (!lastPermissionCheck || shouldRetryMic)) ||
                     (currentDeviceVersion != lastDeviceVersion) ||
                     (latestVc.asioBufferFrames != activeBlockFrames)
                 ) {
@@ -562,6 +589,7 @@ class MixLiveAudioEngine(private val context: Context) {
                     micRecord = triple.first
                     isMicStereo = triple.second
                     micAec = triple.third
+                    lastMicRetryMs = loopNowMs
 
                     if (monitorTrack == null || bufferSizeChanged) {
                         try {
@@ -575,7 +603,7 @@ class MixLiveAudioEngine(private val context: Context) {
                         monitorTrack = createMonitorAudioTrack(activeBlockFrames)
                         wasMonitorActive = false
                     } else {
-                        // Immediately route existing AudioTrack to newly plugged USB DAC / OTG Soundcard (or null for default speaker)
+                        // Immediately route existing AudioTrack to newly plugged USB DAC / OTG Soundcard
                         try {
                             monitorTrack?.setPreferredDevice(preferredOutputDevice)
                         } catch (_: Exception) {
@@ -591,16 +619,18 @@ class MixLiveAudioEngine(private val context: Context) {
                 val c4 = ch4State
                 val m = masterState
                 val vc = virtualCableState
+                val isTrackPlaying = backingTrackDecoder.isPlaying
+                val shouldOutputAudio = m.directMonitorEnabled || isTrackPlaying
 
-                if (monitorTrack == null && m.directMonitorEnabled) {
+                if (monitorTrack == null && shouldOutputAudio) {
                     monitorTrack = createMonitorAudioTrack(activeBlockFrames)
                     wasMonitorActive = false
                 }
 
-                // Cleanly pause/flush monitorTrack when D.MONITOR is toggled so stale audio never echoes back
+                // Cleanly play/pause/flush monitorTrack when Direct Monitor or Backing Track changes
                 val currentMonitor = monitorTrack
                 if (currentMonitor != null) {
-                    if (m.directMonitorEnabled && !wasMonitorActive) {
+                    if (shouldOutputAudio && !wasMonitorActive) {
                         try {
                             currentMonitor.flush()
                             currentMonitor.play()
@@ -613,7 +643,7 @@ class MixLiveAudioEngine(private val context: Context) {
                             monitorTrack = null
                             wasMonitorActive = false
                         }
-                    } else if (!m.directMonitorEnabled && wasMonitorActive) {
+                    } else if (!shouldOutputAudio && wasMonitorActive) {
                         try {
                             currentMonitor.pause()
                             currentMonitor.flush()
@@ -629,12 +659,20 @@ class MixLiveAudioEngine(private val context: Context) {
                 ch3EqR.update(c3.eqBands)
                 ch4EqL.update(c4.eqBands)
                 ch4EqR.update(c4.eqBands)
+                ch4EqMonL.update(c4.eqBands)
+                ch4EqMonR.update(c4.eqBands)
 
-                val anySolo = c1.solo || c2.solo || c3.solo || c4.solo
-                val ch1Audible = !c1.mute && (!anySolo || c1.solo)
-                val ch2Audible = !c2.mute && (!anySolo || c2.solo)
-                val ch3Audible = !c3.mute && (!anySolo || c3.solo)
-                val ch4Audible = !c4.mute && (!anySolo || c4.solo)
+                // Input solo applies to input channels (CH 1, 2, 3); soloing CH 4 Sub-Mix preserves 1+2+3 inputs
+                val anyInputSolo = c1.solo || c2.solo || c3.solo
+                val ch1Audible = !c1.mute && (!anyInputSolo || c1.solo)
+                val ch2Audible = !c2.mute && (!anyInputSolo || c2.solo)
+                val ch3Audible = !c3.mute && (!anyInputSolo || c3.solo)
+                val ch4Audible = !c4.mute
+
+                val gain1 = gainKnobToLinear(c1.gain)
+                val gain2 = gainKnobToLinear(c2.gain)
+                val gain3 = gainKnobToLinear(c3.gain)
+                val gain4 = gainKnobToLinear(c4.gain)
 
                 val fader1 = faderToLinear(c1.fader)
                 val fader2 = faderToLinear(c2.fader)
@@ -741,9 +779,14 @@ class MixLiveAudioEngine(private val context: Context) {
                 var ch1ScActiveBlock = false
                 var subActiveBlock = false
 
-                val monDryVocalWeight = if (vc.monitorVocalsCh1Ch2 && !vc.hardwareDirectBypass) 1f else 0f
-                val monSysWeight = if (vc.monitorSystemCh3) 1f else 0f
-                val monFxWeight = if (vc.monitorFxReturn) 1f else 0f
+                val monDryVocalWeight = if (m.directMonitorEnabled && vc.monitorVocalsCh1Ch2 && !vc.hardwareDirectBypass) 1f else 0f
+                val monSysWeight = when {
+                    isTrackPlaying && !hasSysAudio -> 1f
+                    m.directMonitorEnabled && hasSysAudio && vc.monitorSystemCh3 -> 1f
+                    else -> 0f
+                }
+                val monFxWeight = if (m.directMonitorEnabled && vc.monitorFxReturn) 1f else 0f
+                val monMatchesMaster = (monDryVocalWeight == 1f && monSysWeight == 1f && monFxWeight == 1f)
 
                 for (i in 0 until activeBlockFrames) {
                     val rawL: Float
@@ -766,7 +809,7 @@ class MixLiveAudioEngine(private val context: Context) {
                     }
 
                     // Channel 1: Karaoke Vocal (clear centered presence + 7-band EQ)
-                    var s1 = rawL * c1.gain
+                    var s1 = rawL * gain1
                     if (c1.hpfEnabled) s1 = ch1Hpf.process(s1)
                     s1 = ch1Gate.process(s1, c1.noiseGateEnabled)
                     s1 = ch1Sculpt.process(s1)
@@ -777,7 +820,7 @@ class MixLiveAudioEngine(private val context: Context) {
                     blockPeak1 = max(blockPeak1, abs(post1))
 
                     // Channel 2: Ngobrol Vocal (clear centered presence + 7-band EQ)
-                    var s2 = rawR * c2.gain
+                    var s2 = rawR * gain2
                     if (c2.hpfEnabled) s2 = ch2Hpf.process(s2)
                     s2 = ch2Gate.process(s2, c2.noiseGateEnabled)
                     s2 = ch2Sculpt.process(s2)
@@ -812,12 +855,12 @@ class MixLiveAudioEngine(private val context: Context) {
                         s3R = sysRingBuf[rIdx + 1] / 32768f
                         sysRingReadFrame = (sysRingReadFrame + 1) % sysRingCapacityFrames
                         sysRingFrames--
-                    } else if (backingTrackDecoder.isPlaying && backingTrackDecoder.readStereoFrame()) {
+                    } else if (isTrackPlaying && backingTrackDecoder.readStereoFrame()) {
                         s3L = backingTrackDecoder.outLeft
                         s3R = backingTrackDecoder.outRight
                     }
-                    s3L = ch3EqL.process(s3L * c3.gain)
-                    s3R = ch3EqR.process(s3R * c3.gain)
+                    s3L = ch3EqL.process(s3L * gain3)
+                    s3R = ch3EqR.process(s3R * gain3)
 
                     val effectiveScAmount = (c3.sidechainAmount * (0.55f + c4.sidechainAmount * 0.75f)).coerceIn(0f, 1f)
                     val duckActive = c3.sidechainEnabled && c4.sidechainEnabled && effectiveScAmount > 0.02f
@@ -839,8 +882,8 @@ class MixLiveAudioEngine(private val context: Context) {
                     blockPeak3 = max(blockPeak3, max(abs(post3L), abs(post3R)))
 
                     // Channel 4: Sub-Mix Bus (sums Ch 1 + Ch 2 + Ch 3; centered dry vocals + stereo music)
-                    var busL = (post1 * pan1L + post2 * pan2L + post3L) * c4.gain
-                    var busR = (post1 * pan1R + post2 * pan2R + post3R) * c4.gain
+                    var busL = (post1 * pan1L + post2 * pan2L + post3L) * gain4
+                    var busR = (post1 * pan1R + post2 * pan2R + post3R) * gain4
                     busL = ch4BoxCutL.process(busL)
                     busR = ch4BoxCutR.process(busR)
                     busL = ch4EqL.process(busL)
@@ -898,15 +941,41 @@ class MixLiveAudioEngine(private val context: Context) {
                     outShortBuf[i * 2] = pcmL
                     outShortBuf[i * 2 + 1] = pcmR
 
-                    // Separate Virtual Cable Monitor Bus (Mix-Minus prevents YouTube/OTG hardware doubling)
-                    val monBusL = ((post1 * pan1L + post2 * pan2L) * monDryVocalWeight + post3L * monSysWeight) *
-                        c4.gain * (if (ch4Audible) fader4 else 0f) + fxBus.outLeft * monFxWeight
-                    val monBusR = ((post1 * pan1R + post2 * pan2R) * monDryVocalWeight + post3R * monSysWeight) *
-                        c4.gain * (if (ch4Audible) fader4 else 0f) + fxBus.outRight * monFxWeight
-                    val monL = (monBusL * limiterGain * faderMaster).coerceIn(-0.999f, 0.999f)
-                    val monR = (monBusR * limiterGain * faderMaster).coerceIn(-0.999f, 0.999f)
-                    monitorShortBuf[i * 2] = (monL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-                    monitorShortBuf[i * 2 + 1] = (monR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    if (monMatchesMaster) {
+                        monitorShortBuf[i * 2] = pcmL
+                        monitorShortBuf[i * 2 + 1] = pcmR
+                    } else if (shouldOutputAudio) {
+                        // Separate Virtual Cable Monitor Bus with full CH4 EQ/Comp, Warmth, Subwoofer, and Limiter
+                        var monBusL = ((post1 * pan1L + post2 * pan2L) * monDryVocalWeight + post3L * monSysWeight) * gain4
+                        var monBusR = ((post1 * pan1R + post2 * pan2R) * monDryVocalWeight + post3R * monSysWeight) * gain4
+                        monBusL = ch4EqMonL.process(ch4BoxCutMonL.process(monBusL))
+                        monBusR = ch4EqMonR.process(ch4BoxCutMonR.process(monBusR))
+                        val monCompGain = ch4CompMon.computeStereoGain(monBusL, monBusR, c4.compAmount)
+                        monBusL = (if (ch4Audible) monBusL * monCompGain * fader4 else 0f) + fxBus.outLeft * monFxWeight
+                        monBusR = (if (ch4Audible) monBusR * monCompGain * fader4 else 0f) + fxBus.outRight * monFxWeight
+
+                        var monL = warmthMon.processLeft(monBusL, m.warmthEnabled)
+                        var monR = warmthMon.processRight(monBusR, m.warmthEnabled)
+                        subwooferMon.process(
+                            left = monL,
+                            right = monR,
+                            enabled = m.subwooferEnabled,
+                            level = m.subwooferLevel,
+                            cutoffHz = m.subwooferFreqHz
+                        )
+                        monL = subwooferMon.outLeft
+                        monR = subwooferMon.outRight
+                        val monLimGain = masterLimiterMon.computeStereoGain(
+                            monL,
+                            monR,
+                            1f,
+                            thresholdOverrideDb = m.limiterThresholdDb
+                        )
+                        monL = (monL * monLimGain * faderMaster).coerceIn(-0.999f, 0.999f)
+                        monR = (monR * monLimGain * faderMaster).coerceIn(-0.999f, 0.999f)
+                        monitorShortBuf[i * 2] = (monL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                        monitorShortBuf[i * 2 + 1] = (monR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    }
                 }
 
                 if (wavRecorder.isRecording) {
@@ -914,7 +983,7 @@ class MixLiveAudioEngine(private val context: Context) {
                 }
 
                 val activeTrack = monitorTrack
-                if (m.directMonitorEnabled && activeTrack != null) {
+                if (shouldOutputAudio && activeTrack != null) {
                     try {
                         val written = activeTrack.write(monitorShortBuf, 0, activeBlockFrames * 2, AudioTrack.WRITE_NON_BLOCKING)
                         if (written < 0) {

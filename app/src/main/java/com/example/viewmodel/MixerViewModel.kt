@@ -39,6 +39,7 @@ data class MixerUiState(
     val showFloatingOverlay: Boolean = false,
     val isInPipMode: Boolean = false,
     val micPermissionGranted: Boolean = false,
+    val activeControlReadout: String? = null,
     val bannerMessage: String? = null
 ) {
     val currentSceneName: String
@@ -72,9 +73,19 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     val captureStatus: StateFlow<CaptureStatus> = audioEngine.captureStatus
 
     private var recordingTimerJob: Job? = null
+    private var controlFeedbackJob: Job? = null
 
     init {
         syncEngineParams()
+    }
+
+    fun reportControlChange(readout: String) {
+        _uiState.update { it.copy(activeControlReadout = readout) }
+        controlFeedbackJob?.cancel()
+        controlFeedbackJob = viewModelScope.launch {
+            delay(1800)
+            _uiState.update { it.copy(activeControlReadout = null) }
+        }
     }
 
     fun onMicPermissionResult(granted: Boolean) {

@@ -26,7 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,9 +63,12 @@ import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.SteelHighlight
 import com.example.ui.theme.SteelShadow
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+val LocalControlFeedback = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 fun Modifier.brushedSteelPanel(
     topHighlight: Color = SteelHighlight,
@@ -120,6 +127,10 @@ fun RotaryKnob(
     val norm = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
     val latestValue by rememberUpdatedState(value)
     val latestOnChange by rememberUpdatedState(onValueChange)
+    val latestFormatter by rememberUpdatedState(valueFormatter)
+    val reportFeedback by rememberUpdatedState(LocalControlFeedback.current)
+    var isDragging by remember { mutableStateOf(false) }
+
     val labelSp = if (compactText) 6.sp else 6.8.sp
     val valueSp = if (compactText) 6.sp else 6.8.sp
 
@@ -127,38 +138,52 @@ fun RotaryKnob(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .pointerInput(range, defaultValue) {
+            .pointerInput(range.start, range.endInclusive, defaultValue, label) {
                 var lastTapMs = 0L
-                val touchSlopPx = 6.dp.toPx()
+                val touchSlopPx = 5.dp.toPx()
+                val dragSpanPx = 90.dp.toPx().coerceAtLeast(1f)
                 val span = range.endInclusive - range.start
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     var currentVal = latestValue
                     var movedDist = 0f
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            if (movedDist < touchSlopPx) {
-                                val now = SystemClock.uptimeMillis()
-                                if (now - lastTapMs < 320L) {
-                                    latestOnChange(defaultValue)
-                                    lastTapMs = 0L
-                                } else {
-                                    lastTapMs = now
+                    isDragging = true
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (movedDist < touchSlopPx) {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (now - lastTapMs < 320L) {
+                                        latestOnChange(defaultValue)
+                                        reportFeedback("$label: ${latestFormatter(defaultValue)}")
+                                        lastTapMs = 0L
+                                    } else {
+                                        lastTapMs = now
+                                        reportFeedback("$label: ${latestFormatter(currentVal)}")
+                                    }
                                 }
+                                break
                             }
-                            break
+                            val deltaOffset = change.positionChange()
+                            movedDist += deltaOffset.getDistance()
+                            if (deltaOffset.x != 0f || deltaOffset.y != 0f) {
+                                change.consume()
+                                val dominant = if (abs(deltaOffset.y) >= abs(deltaOffset.x)) {
+                                    -deltaOffset.y
+                                } else {
+                                    deltaOffset.x
+                                }
+                                val rawDelta = dominant / dragSpanPx
+                                currentVal = (currentVal + rawDelta * span).coerceIn(range.start, range.endInclusive)
+                                latestOnChange(currentVal)
+                                reportFeedback("$label: ${latestFormatter(currentVal)}")
+                            }
                         }
-                        val deltaOffset = change.positionChange()
-                        movedDist += deltaOffset.getDistance()
-                        if (deltaOffset.x != 0f || deltaOffset.y != 0f) {
-                            change.consume()
-                            val rawDelta = (-deltaOffset.y + deltaOffset.x * 0.65f) / 135f
-                            currentVal = (currentVal + rawDelta * span).coerceIn(range.start, range.endInclusive)
-                            latestOnChange(currentVal)
-                        }
+                    } finally {
+                        isDragging = false
                     }
                 }
             }
@@ -182,7 +207,7 @@ fun RotaryKnob(
                 fontFamily = SpaceGroteskFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = labelSp,
-                color = SilkScreenMuted,
+                color = if (isDragging) capColor else SilkScreenMuted,
                 letterSpacing = 0.1.sp,
                 maxLines = 1,
                 softWrap = false,
@@ -223,16 +248,16 @@ fun RotaryKnob(
                     )
                 }
 
-                // Active LED arc if glowing FX/SC knob
-                if (glowRing && norm > 0.01f) {
+                // Active LED arc if glowing FX/SC knob OR actively dragging
+                if ((glowRing || isDragging) && norm > 0.01f) {
                     drawArc(
-                        color = capColor.copy(alpha = 0.45f),
+                        color = capColor.copy(alpha = if (isDragging) 0.85f else 0.48f),
                         startAngle = 135f,
                         sweepAngle = 270f * norm,
                         useCenter = false,
                         topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
                         size = Size(ringRadius * 2f, ringRadius * 2f),
-                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = if (isDragging) 3.4.dp.toPx() else 2.8.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
 
@@ -318,17 +343,20 @@ fun VerticalFader(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     accentColor: Color = SilkScreenWhite,
+    feedbackLabel: String = "FADER",
     testTag: String = ""
 ) {
     val latestValue by rememberUpdatedState(value)
     val latestOnChange by rememberUpdatedState(onValueChange)
+    val reportFeedback by rememberUpdatedState(LocalControlFeedback.current)
+    var isDragging by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .width(28.dp)
+            .width(30.dp)
             .fillMaxHeight()
-            .pointerInput(Unit) {
+            .pointerInput(feedbackLabel) {
                 var lastTapMs = 0L
                 val touchSlopPx = 5.dp.toPx()
                 awaitEachGesture {
@@ -336,32 +364,40 @@ fun VerticalFader(
                     down.consume()
                     var currentVal = latestValue
                     var movedDist = 0f
-                    val trackPad = 12.dp.toPx()
+                    val trackPad = 11.dp.toPx()
                     val usableH = (size.height - trackPad * 2f).coerceAtLeast(1f)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            if (movedDist < touchSlopPx) {
-                                val now = SystemClock.uptimeMillis()
-                                if (now - lastTapMs < 320L) {
-                                    latestOnChange(0.78f)
-                                    lastTapMs = 0L
-                                } else {
-                                    lastTapMs = now
-                                    val rel = 1f - ((change.position.y - trackPad) / usableH).coerceIn(0f, 1f)
-                                    latestOnChange(rel)
+                    isDragging = true
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (movedDist < touchSlopPx) {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (now - lastTapMs < 320L) {
+                                        latestOnChange(0.78f)
+                                        reportFeedback("$feedbackLabel: 0.0 dB")
+                                        lastTapMs = 0L
+                                    } else {
+                                        lastTapMs = now
+                                        val rel = 1f - ((change.position.y - trackPad) / usableH).coerceIn(0f, 1f)
+                                        latestOnChange(rel)
+                                        reportFeedback("$feedbackLabel: ${(rel * 100).roundToInt()}%")
+                                    }
                                 }
+                                break
                             }
-                            break
+                            val dy = change.positionChange().y
+                            movedDist += abs(dy)
+                            if (dy != 0f) {
+                                change.consume()
+                                currentVal = (currentVal - dy / usableH).coerceIn(0f, 1f)
+                                latestOnChange(currentVal)
+                                reportFeedback("$feedbackLabel: ${(currentVal * 100).roundToInt()}%")
+                            }
                         }
-                        val dy = change.positionChange().y
-                        movedDist += kotlin.math.abs(dy)
-                        if (dy != 0f) {
-                            change.consume()
-                            currentVal = (currentVal - dy / usableH).coerceIn(0f, 1f)
-                            latestOnChange(currentVal)
-                        }
+                    } finally {
+                        isDragging = false
                     }
                 }
             },
@@ -369,8 +405,8 @@ fun VerticalFader(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val centerX = size.width / 2f
-            val trackTop = 12.dp.toPx()
-            val trackBottom = size.height - 12.dp.toPx()
+            val trackTop = 11.dp.toPx()
+            val trackBottom = size.height - 11.dp.toPx()
             val trackHeight = (trackBottom - trackTop).coerceAtLeast(1f)
 
             // Precision dB scale markings along sides
@@ -412,7 +448,7 @@ fun VerticalFader(
             // Fader Cap geometry (3D concave machined metallic slider)
             val capY = trackBottom - value.coerceIn(0f, 1f) * trackHeight
             val capW = 24.dp.toPx()
-            val capH = 26.dp.toPx()
+            val capH = 22.dp.toPx()
             val capLeft = centerX - capW / 2f
             val capTop = capY - capH / 2f
 
@@ -443,11 +479,11 @@ fun VerticalFader(
 
             // Cap outer metallic bevel
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.28f),
+                color = if (isDragging) accentColor else Color.White.copy(alpha = 0.28f),
                 topLeft = Offset(capLeft, capTop),
                 size = Size(capW, capH),
                 cornerRadius = CornerRadius(4.dp.toPx()),
-                style = Stroke(width = 1.dp.toPx())
+                style = Stroke(width = if (isDragging) 1.5.dp.toPx() else 1.dp.toPx())
             )
 
             // Center hairline groove

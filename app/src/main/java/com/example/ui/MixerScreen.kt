@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.AsioVirtualCableDialog
 import com.example.ui.components.FloatingMiniRackOverlay
+import com.example.ui.components.LocalControlFeedback
 import com.example.ui.components.MasterOutputStrip
 import com.example.ui.components.PipMiniRackScreen
 import com.example.ui.components.PresetsModalDialog
@@ -79,6 +81,7 @@ fun MixLiveScreen(
         return
     }
 
+    CompositionLocalProvider(LocalControlFeedback provides viewModel::reportControlChange) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -97,6 +100,7 @@ fun MixLiveScreen(
                 virtualCable = uiState.virtualCable,
                 recordingState = uiState.recording,
                 isFloatingActive = uiState.showFloatingOverlay,
+                activeControlReadout = uiState.activeControlReadout,
                 onPrevScene = viewModel::prevScene,
                 onNextScene = viewModel::nextScene,
                 onOpenVirtualCable = { viewModel.toggleVirtualCableModal(true) },
@@ -329,5 +333,6 @@ fun MixLiveScreen(
                 onDismiss = { viewModel.toggleVirtualCableModal(false) }
             )
         }
+    }
     }
 }

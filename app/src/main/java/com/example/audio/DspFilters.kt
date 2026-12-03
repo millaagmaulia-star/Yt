@@ -616,6 +616,11 @@ class StudioFxBus(sampleRate: Int = 48000) {
     }
 }
 
+fun gainKnobToLinear(gainKnob: Float): Float {
+    val db = ((gainKnob - 1f) * 18f).coerceIn(-18f, 18f)
+    return 10f.pow(db / 20f)
+}
+
 fun faderToLinear(fader: Float): Float {
     if (fader <= 0.005f) return 0f
     // 0.78 -> 0 dB (1.0f); 1.0 -> +6 dB (~2.0f); 0.0 -> -56 dB

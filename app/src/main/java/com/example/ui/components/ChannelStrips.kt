@@ -798,6 +798,7 @@ fun MasterOutputStrip(
                         value = master.masterFader,
                         onValueChange = { v -> onUpdate { it.copy(masterFader = v) } },
                         accentColor = LedAmber,
+                        feedbackLabel = "MAIN FADER",
                         testTag = "master_fader"
                     )
                 }
@@ -875,6 +876,7 @@ private fun ChannelBottomBank(
                 value = channel.fader,
                 onValueChange = onFaderChange,
                 accentColor = accentColor,
+                feedbackLabel = "${channel.shortTitle} FADER",
                 testTag = "ch${channel.id}_fader"
             )
             LedVuMeter(

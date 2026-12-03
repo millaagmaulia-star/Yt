@@ -11,6 +11,7 @@ import com.example.audio.StudioSubwooferProcessor
 import com.example.audio.ThreeBandEq
 import com.example.audio.VocalClaritySculpt
 import com.example.audio.faderToLinear
+import com.example.audio.gainKnobToLinear
 import com.example.audio.linearToMeterNorm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,6 +82,8 @@ class MixerDspUnitTest {
 
     @Test
     fun faderAndMeterTaperMatchStudioExpectations() {
+        assertEquals(1.0f, gainKnobToLinear(1.0f), 0.01f)
+        assertTrue(gainKnobToLinear(2.0f) > 7.5f)
         assertEquals(1.0f, faderToLinear(0.78f), 0.02f)
         assertEquals(0.0f, faderToLinear(0f), 0.001f)
         assertEquals(1.0f, linearToMeterNorm(1.0f), 0.01f)

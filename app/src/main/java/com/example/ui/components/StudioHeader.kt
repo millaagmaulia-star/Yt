@@ -63,6 +63,7 @@ fun StudioHeader(
     virtualCable: VirtualCableState,
     recordingState: RecordingState,
     isFloatingActive: Boolean,
+    activeControlReadout: String? = null,
     onPrevScene: () -> Unit,
     onNextScene: () -> Unit,
     onOpenVirtualCable: () -> Unit,
@@ -274,69 +275,96 @@ fun StudioHeader(
 
             Spacer(Modifier.height(3.dp))
 
-            // LCD Bottom Telemetry Row: Auto USB OTG Input + Auto USB DAC Output + ASIO Buffer Status
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenVirtualCable),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // LCD Bottom Telemetry Row: Live Parameter Feedback OR Auto USB Input + DAC Output + ASIO Buffer
+            if (activeControlReadout != null) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (usbStatus.isUsbInputConnected) LedGreen else LcdAmber)
+                    Text(
+                        text = "▶ $activeControlReadout",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.4.sp,
+                        color = LcdTextBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = "IN:${usbStatus.deviceName}",
+                        text = if (recordingState.isRecording) "● REC WAV" else "LIVE DSP",
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 7.4.sp,
-                        color = if (usbStatus.isUsbInputConnected) LcdTextBright else LcdAmber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (usbStatus.isOutputUsbConnected) KnobCyan else LcdAmber)
-                    )
-                    Text(
-                        text = "OUT:${usbStatus.outputTypeLabel}(${usbStatus.outputDeviceName})",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 7.4.sp,
-                        color = if (usbStatus.isOutputUsbConnected) KnobCyan else LcdTextBright,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        color = if (recordingState.isRecording) LedRed else KnobCyan,
+                        maxLines = 1
                     )
                 }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenVirtualCable),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (usbStatus.isUsbInputConnected) LedGreen else LcdAmber)
+                        )
+                        Text(
+                            text = "IN:${usbStatus.deviceName}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 7.4.sp,
+                            color = if (usbStatus.isUsbInputConnected) LcdTextBright else LcdAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
 
-                Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (usbStatus.isOutputUsbConnected) KnobCyan else LcdAmber)
+                        )
+                        Text(
+                            text = "OUT:${usbStatus.outputTypeLabel}(${usbStatus.outputDeviceName})",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 7.4.sp,
+                            color = if (usbStatus.isOutputUsbConnected) KnobCyan else LcdTextBright,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
 
-                Text(
-                    text = if (recordingState.isRecording) {
-                        "● REC WAV"
-                    } else {
-                        val mmTag = if (!virtualCable.monitorSystemCh3) "MM" else "ALL"
-                        "ASIO ${virtualCable.asioBufferFrames}F • $mmTag"
-                    },
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 7.4.sp,
-                    color = if (recordingState.isRecording) LedRed else KnobCyan,
-                    maxLines = 1
-                )
+                    Spacer(Modifier.width(4.dp))
+
+                    Text(
+                        text = if (recordingState.isRecording) {
+                            "● REC WAV"
+                        } else {
+                            val mmTag = if (!virtualCable.monitorSystemCh3) "MM" else "ALL"
+                            "ASIO ${virtualCable.asioBufferFrames}F • $mmTag"
+                        },
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 7.4.sp,
+                        color = if (recordingState.isRecording) LedRed else KnobCyan,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

@@ -41,7 +41,7 @@ data class MasterState(
     val subwooferEnabled: Boolean = true,
     val subwooferLevel: Float = 0.45f,     // 0f .. 1f
     val subwooferFreqHz: Float = 95f,      // 60f .. 130f Hz
-    val directMonitorEnabled: Boolean = false,
+    val directMonitorEnabled: Boolean = true,
     val masterFader: Float = 0.82f         // 0f .. 1f
 )
 
@@ -87,7 +87,7 @@ data class CaptureStatus(
 )
 
 data class VirtualCableState(
-    val asioBufferFrames: Int = 128,          // 64, 128, or 256 frames
+    val asioBufferFrames: Int = 64,           // 64, 128, or 256 frames
     val monitorVocalsCh1Ch2: Boolean = true,  // Route CH 1 & CH 2 dry vocals to headset monitor
     val monitorSystemCh3: Boolean = false,    // Mix-Minus: OFF by default so YouTube audio does not double/mantul
     val monitorFxReturn: Boolean = true,      // Route True-Stereo Reverb & Ping-Pong Echo to headset monitor

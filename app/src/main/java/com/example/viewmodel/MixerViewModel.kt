@@ -62,7 +62,7 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
             ch2 = firstPreset.ch2,
             ch3 = firstPreset.ch3,
             ch4 = firstPreset.ch4,
-            master = firstPreset.master.copy(directMonitorEnabled = false),
+            master = firstPreset.master.copy(directMonitorEnabled = true),
             virtualCable = initialVirtualCable
         )
     )
@@ -237,6 +237,10 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.refreshAudioDevices()
         val u = audioEngine.usbStatus.value
         showBanner("IN: ${u.deviceName} • OUT: ${u.outputTypeLabel} (${u.outputDeviceName})")
+    }
+
+    fun refreshAudioRouting() {
+        audioEngine.refreshAudioDevices()
     }
 
     fun openEqModal(channelId: Int?) {

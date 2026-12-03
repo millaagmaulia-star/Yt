@@ -99,7 +99,7 @@ class PresetRepository(context: Context) {
             subwooferEnabled = true,
             subwooferLevel = 0.42f,
             subwooferFreqHz = 95f,
-            directMonitorEnabled = false,
+            directMonitorEnabled = true,
             masterFader = 0.84f
         )
 
@@ -385,8 +385,8 @@ class PresetRepository(context: Context) {
         val raw = prefs.getString("virtual_cable_json", null) ?: return VirtualCableState()
         return try {
             val obj = JSONObject(raw)
-            val buf = obj.optInt("asioBufferFrames", 128).let {
-                if (it == 64 || it == 128 || it == 256) it else 128
+            val buf = obj.optInt("asioBufferFrames", 64).let {
+                if (it == 64 || it == 128 || it == 256) it else 64
             }
             VirtualCableState(
                 asioBufferFrames = buf,

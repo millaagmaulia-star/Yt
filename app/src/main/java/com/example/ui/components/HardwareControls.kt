@@ -140,14 +140,17 @@ fun RotaryKnob(
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
             .pointerInput(range.start, range.endInclusive, defaultValue, label) {
                 var lastTapMs = 0L
-                val touchSlopPx = 5.dp.toPx()
-                val dragSpanPx = 90.dp.toPx().coerceAtLeast(1f)
+                val touchSlopPx = 4.dp.toPx()
+                val dragSpanPx = 96.dp.toPx().coerceAtLeast(1f)
                 val span = range.endInclusive - range.start
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     var currentVal = latestValue
                     var movedDist = 0f
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lockedAxis = 0 // 0 = unlocked, 1 = vertical (-dy), 2 = horizontal (+dx)
                     isDragging = true
                     try {
                         while (true) {
@@ -169,17 +172,20 @@ fun RotaryKnob(
                             }
                             val deltaOffset = change.positionChange()
                             movedDist += deltaOffset.getDistance()
-                            if (deltaOffset.x != 0f || deltaOffset.y != 0f) {
+                            totalDx += abs(deltaOffset.x)
+                            totalDy += abs(deltaOffset.y)
+                            if (lockedAxis == 0 && movedDist >= touchSlopPx) {
+                                lockedAxis = if (totalDx > totalDy * 1.5f) 2 else 1
+                            }
+                            val activeDelta = if (lockedAxis == 2) deltaOffset.x else -deltaOffset.y
+                            if (activeDelta != 0f) {
                                 change.consume()
-                                val dominant = if (abs(deltaOffset.y) >= abs(deltaOffset.x)) {
-                                    -deltaOffset.y
-                                } else {
-                                    deltaOffset.x
-                                }
-                                val rawDelta = dominant / dragSpanPx
+                                val rawDelta = activeDelta / dragSpanPx
                                 currentVal = (currentVal + rawDelta * span).coerceIn(range.start, range.endInclusive)
                                 latestOnChange(currentVal)
                                 reportFeedback("$label: ${latestFormatter(currentVal)}")
+                            } else if (deltaOffset.x != 0f || deltaOffset.y != 0f) {
+                                change.consume()
                             }
                         }
                     } finally {
@@ -187,7 +193,7 @@ fun RotaryKnob(
                     }
                 }
             }
-            .padding(vertical = if (compactText) 0.dp else 1.dp)
+            .padding(vertical = if (compactText) 0.5.dp else 1.5.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -354,17 +360,17 @@ fun VerticalFader(
     Box(
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .width(30.dp)
+            .defaultMinSize(minWidth = 34.dp)
             .fillMaxHeight()
             .pointerInput(feedbackLabel) {
                 var lastTapMs = 0L
-                val touchSlopPx = 5.dp.toPx()
+                val touchSlopPx = 4.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     var currentVal = latestValue
                     var movedDist = 0f
-                    val trackPad = 11.dp.toPx()
+                    val trackPad = 10.dp.toPx()
                     val usableH = (size.height - trackPad * 2f).coerceAtLeast(1f)
                     isDragging = true
                     try {
@@ -579,6 +585,7 @@ fun HardwareLedButton(
     fontSizeSp: Float = 8.5f,
     testTag: String = ""
 ) {
+    val reportFeedback by rememberUpdatedState(LocalControlFeedback.current)
     val bgBrush = if (active) {
         Brush.verticalGradient(
             listOf(activeColor.copy(alpha = 0.92f), activeColor.copy(alpha = 0.62f))
@@ -594,12 +601,15 @@ fun HardwareLedButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .padding(vertical = 1.dp)
+            .defaultMinSize(minHeight = height)
             .height(height)
             .clip(RoundedCornerShape(4.dp))
             .background(bgBrush)
             .border(1.dp, borderCol, RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
+            .clickable {
+                onClick()
+                reportFeedback("$label: ${if (!active) "ON" else "OFF"}")
+            }
             .padding(horizontal = 3.dp)
     ) {
         Text(

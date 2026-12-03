@@ -345,7 +345,9 @@ private fun MiniRackStrip(
             VerticalFader(
                 value = fader,
                 onValueChange = onFaderChange,
-                accentColor = accentColor
+                modifier = Modifier.weight(1f),
+                accentColor = accentColor,
+                feedbackLabel = "$label MINI FADER"
             )
             LedVuMeter(
                 level = meterLevel,
@@ -819,6 +821,7 @@ private fun EqBandVerticalSlider(
 ) {
     val latestDb by rememberUpdatedState(dbValue)
     val latestOnChange by rememberUpdatedState(onDbChange)
+    var isDragging by remember { mutableStateOf(false) }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -829,16 +832,16 @@ private fun EqBandVerticalSlider(
             fontFamily = JetBrainsMonoFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 8.sp,
-            color = if (kotlin.math.abs(dbValue) < 0.1f) SilkScreenMuted else bandColor,
+            color = if (!isDragging && kotlin.math.abs(dbValue) < 0.1f) SilkScreenMuted else bandColor,
             maxLines = 1
         )
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .pointerInput(Unit) {
+                .pointerInput(freqLabel) {
                     var lastTapMs = 0L
-                    val touchSlopPx = 5.dp.toPx()
+                    val touchSlopPx = 4.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
@@ -846,31 +849,36 @@ private fun EqBandVerticalSlider(
                         var movedDist = 0f
                         val pad = 10.dp.toPx()
                         val usableH = (size.height - pad * 2f).coerceAtLeast(1f)
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (movedDist < touchSlopPx) {
-                                    val now = SystemClock.uptimeMillis()
-                                    if (now - lastTapMs < 320L) {
-                                        latestOnChange(0f)
-                                        lastTapMs = 0L
-                                    } else {
-                                        lastTapMs = now
-                                        val rel = 1f - ((change.position.y - pad) / usableH).coerceIn(0f, 1f)
-                                        latestOnChange(((rel * 24f) - 12f).coerceIn(-12f, 12f))
+                        isDragging = true
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (movedDist < touchSlopPx) {
+                                        val now = SystemClock.uptimeMillis()
+                                        if (now - lastTapMs < 320L) {
+                                            latestOnChange(0f)
+                                            lastTapMs = 0L
+                                        } else {
+                                            lastTapMs = now
+                                            val rel = 1f - ((change.position.y - pad) / usableH).coerceIn(0f, 1f)
+                                            latestOnChange(((rel * 24f) - 12f).coerceIn(-12f, 12f))
+                                        }
                                     }
+                                    break
                                 }
-                                break
+                                val dy = change.positionChange().y
+                                movedDist += kotlin.math.abs(dy)
+                                if (dy != 0f) {
+                                    change.consume()
+                                    val deltaDb = (-dy / usableH) * 24f
+                                    currentDb = (currentDb + deltaDb).coerceIn(-12f, 12f)
+                                    latestOnChange(currentDb)
+                                }
                             }
-                            val dy = change.positionChange().y
-                            movedDist += kotlin.math.abs(dy)
-                            if (dy != 0f) {
-                                change.consume()
-                                val deltaDb = (-dy / usableH) * 24f
-                                currentDb = (currentDb + deltaDb).coerceIn(-12f, 12f)
-                                latestOnChange(currentDb)
-                            }
+                        } finally {
+                            isDragging = false
                         }
                     }
                 }
@@ -921,6 +929,15 @@ private fun EqBandVerticalSlider(
                     size = Size(capW, capH),
                     cornerRadius = CornerRadius(3.dp.toPx())
                 )
+                if (isDragging) {
+                    drawRoundRect(
+                        color = bandColor,
+                        topLeft = Offset(cx - capW / 2f, capY - capH / 2f),
+                        size = Size(capW, capH),
+                        cornerRadius = CornerRadius(3.dp.toPx()),
+                        style = Stroke(width = 1.4.dp.toPx())
+                    )
+                }
                 drawLine(
                     color = bandColor,
                     start = Offset(cx - capW / 2f + 2.dp.toPx(), capY),
@@ -1178,8 +1195,8 @@ fun AsioVirtualCableDialog(
                 )
 
                 VirtualCableRouteRow(
-                    title = "ANTI-MANTUL AEC GUARD",
-                    subtitle = "Hardware echo canceler utk mic internal/TRRS",
+                    title = "ANTI-MANTUL SPEAKER GUARD",
+                    subtitle = "Blokir pantulan mic ke speaker saat tanpa headset/OTG",
                     active = virtualCable.antiFeedbackAec,
                     activeColor = LedGreen,
                     onClick = {

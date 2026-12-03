@@ -65,9 +65,10 @@ data class UsbAudioStatus(
     val isUsbConnected: Boolean = false,
     val isUsbInputConnected: Boolean = false,
     val isOutputUsbConnected: Boolean = false,
+    val isWiredHeadsetConnected: Boolean = false,
     val deviceName: String = "INTERNAL MIC",
     val outputDeviceName: String = "SPEAKER",
-    val outputTypeLabel: String = "SPEAKER", // "USB DAC", "USB OTG", "WIRED OUT", "SPEAKER"
+    val outputTypeLabel: String = "SPEAKER", // "USB DAC", "USB OTG", "HEADSET", "SPEAKER"
     val inputChannelCount: Int = 1,
     val outputSampleRateHz: Int = 48000
 )

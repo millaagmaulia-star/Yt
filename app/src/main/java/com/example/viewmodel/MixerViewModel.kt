@@ -124,8 +124,18 @@ class MixerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateMaster(transform: (MasterState) -> MasterState) {
+        val prevMon = _uiState.value.master.directMonitorEnabled
         _uiState.update { it.copy(master = transform(it.master)) }
         syncEngineParams()
+        val s = _uiState.value
+        val usb = usbStatus.value
+        if (!prevMon && s.master.directMonitorEnabled &&
+            s.virtualCable.antiFeedbackAec &&
+            !usb.isOutputUsbConnected &&
+            !usb.isWiredHeadsetConnected
+        ) {
+            showBanner("Speaker Anti-Pantul aktif: sambungkan Headset/USB OTG untuk monitor mic")
+        }
     }
 
     fun prevScene() {

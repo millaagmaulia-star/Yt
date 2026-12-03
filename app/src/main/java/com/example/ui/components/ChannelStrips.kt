@@ -73,10 +73,10 @@ fun VocalChannelStrip(
     ) {
         val isCompact = maxHeight < 550.dp
         val needsTinyFallbackScroll = maxHeight < 400.dp
-        val knobDiameter = if (maxHeight < 490.dp) 16.5.dp else if (isCompact) 18.dp else 21.dp
+        val knobDiameter = if (maxHeight < 480.dp) 18.dp else if (isCompact) 19.5.dp else 22.dp
         val upperWeight = if (isCompact) 0.63f else 0.60f
         val lowerWeight = 1f - upperWeight
-        val btnHeight = if (isCompact) 16.5.dp else 18.5.dp
+        val btnHeight = if (isCompact) 20.dp else 23.dp
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -274,8 +274,8 @@ fun VocalChannelStrip(
                             activeColor = LedBlue,
                             onClick = { onUpdate { it.copy(sidechainEnabled = !it.sidechainEnabled) } },
                             modifier = Modifier.weight(1f),
-                            height = if (isCompact) 19.dp else 22.dp,
-                            fontSizeSp = 6.0f,
+                            height = if (isCompact) 21.dp else 24.dp,
+                            fontSizeSp = 6.2f,
                             testTag = "ch1_sc_on_button"
                         )
                     }
@@ -322,7 +322,7 @@ fun YoutubeChannelStrip(
     ) {
         val isCompact = maxHeight < 550.dp
         val needsTinyFallbackScroll = maxHeight < 400.dp
-        val knobDiameter = if (maxHeight < 490.dp) 17.5.dp else if (isCompact) 19.dp else 22.dp
+        val knobDiameter = if (maxHeight < 480.dp) 18.dp else if (isCompact) 20.dp else 23.dp
         val upperWeight = if (isCompact) 0.63f else 0.60f
         val lowerWeight = 1f - upperWeight
 
@@ -355,7 +355,7 @@ fun YoutubeChannelStrip(
                     activeColor = LedRed,
                     onClick = onCaptureYoutube,
                     modifier = Modifier.fillMaxWidth(),
-                    height = if (isCompact) 21.dp else 24.dp,
+                    height = if (isCompact) 23.dp else 26.dp,
                     fontSizeSp = 6.2f,
                     testTag = "capture_youtube_button"
                 )
@@ -366,7 +366,7 @@ fun YoutubeChannelStrip(
                     activeColor = LedAmber,
                     onClick = onPickBackingTrack,
                     modifier = Modifier.fillMaxWidth(),
-                    height = if (isCompact) 17.dp else 19.dp,
+                    height = if (isCompact) 20.dp else 23.dp,
                     fontSizeSp = 6.2f,
                     testTag = "load_track_button"
                 )
@@ -413,7 +413,7 @@ fun YoutubeChannelStrip(
                     activeColor = LedBlue,
                     onClick = { onUpdate { it.copy(sidechainEnabled = !it.sidechainEnabled) } },
                     modifier = Modifier.fillMaxWidth(),
-                    height = if (isCompact) 18.dp else 20.dp,
+                    height = if (isCompact) 21.dp else 24.dp,
                     fontSizeSp = 6.4f,
                     testTag = "ch3_sc_on_button"
                 )
@@ -464,7 +464,7 @@ fun SubMixChannelStrip(
     ) {
         val isCompact = maxHeight < 550.dp
         val needsTinyFallbackScroll = maxHeight < 400.dp
-        val knobDiameter = if (maxHeight < 490.dp) 17.5.dp else if (isCompact) 19.dp else 22.dp
+        val knobDiameter = if (maxHeight < 480.dp) 18.dp else if (isCompact) 20.dp else 23.dp
         val upperWeight = if (isCompact) 0.63f else 0.60f
         val lowerWeight = 1f - upperWeight
 
@@ -548,6 +548,7 @@ fun SubMixChannelStrip(
                     knobSize = if (isCompact) 26.dp else 30.dp,
                     glowRing = channel.sidechainEnabled,
                     compactText = isCompact,
+                    modifier = Modifier.fillMaxWidth(),
                     testTag = "ch4_sidechain_knob"
                 )
 
@@ -557,7 +558,7 @@ fun SubMixChannelStrip(
                     activeColor = LedBlue,
                     onClick = { onUpdate { it.copy(sidechainEnabled = !it.sidechainEnabled) } },
                     modifier = Modifier.fillMaxWidth(),
-                    height = if (isCompact) 20.dp else 23.dp,
+                    height = if (isCompact) 22.dp else 25.dp,
                     fontSizeSp = 7.0f,
                     testTag = "ch4_sc_on_button"
                 )
@@ -599,7 +600,7 @@ fun MasterOutputStrip(
         val needsTinyFallbackScroll = maxHeight < 400.dp
         val upperWeight = if (isCompact) 0.63f else 0.60f
         val lowerWeight = 1f - upperWeight
-        val subKnobSize = if (maxHeight < 490.dp) 15.5.dp else if (isCompact) 17.dp else 19.dp
+        val subKnobSize = if (maxHeight < 480.dp) 17.dp else if (isCompact) 18.5.dp else 21.dp
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -647,6 +648,7 @@ fun MasterOutputStrip(
                         indicatorLit = meterState.limiterActive,
                         indicatorColor = LedRed,
                         compactText = isCompact,
+                        modifier = Modifier.fillMaxWidth(),
                         testTag = "master_limiter_thresh"
                     )
                 }
@@ -682,8 +684,8 @@ fun MasterOutputStrip(
                             activeColor = KnobCyan,
                             onClick = { onUpdate { it.copy(subwooferEnabled = !it.subwooferEnabled) } },
                             modifier = Modifier.weight(1f),
-                            height = if (isCompact) 15.dp else 17.dp,
-                            fontSizeSp = 5.8f,
+                            height = if (isCompact) 20.dp else 23.dp,
+                            fontSizeSp = 6.0f,
                             testTag = "master_subwoofer_toggle"
                         )
                     }
@@ -728,8 +730,8 @@ fun MasterOutputStrip(
                     activeColor = LedAmber,
                     onClick = { onUpdate { it.copy(warmthEnabled = !it.warmthEnabled) } },
                     modifier = Modifier.fillMaxWidth(),
-                    height = if (isCompact) 16.5.dp else 19.dp,
-                    fontSizeSp = 6.2f,
+                    height = if (isCompact) 20.dp else 23.dp,
+                    fontSizeSp = 6.4f,
                     testTag = "master_warmth_button"
                 )
 
@@ -797,6 +799,7 @@ fun MasterOutputStrip(
                     VerticalFader(
                         value = master.masterFader,
                         onValueChange = { v -> onUpdate { it.copy(masterFader = v) } },
+                        modifier = Modifier.weight(1f),
                         accentColor = LedAmber,
                         feedbackLabel = "MAIN FADER",
                         testTag = "master_fader"
@@ -846,8 +849,8 @@ private fun ChannelBottomBank(
                 activeColor = LedRed,
                 onClick = onToggleMute,
                 modifier = Modifier.weight(1f),
-                height = if (compact) 17.dp else 19.dp,
-                fontSizeSp = 5.8f,
+                height = if (compact) 20.dp else 23.dp,
+                fontSizeSp = 6.0f,
                 testTag = "ch${channel.id}_mute"
             )
             HardwareLedButton(
@@ -856,8 +859,8 @@ private fun ChannelBottomBank(
                 activeColor = LedYellow,
                 onClick = onToggleSolo,
                 modifier = Modifier.weight(1f),
-                height = if (compact) 17.dp else 19.dp,
-                fontSizeSp = 5.8f,
+                height = if (compact) 20.dp else 23.dp,
+                fontSizeSp = 6.0f,
                 testTag = "ch${channel.id}_solo"
             )
         }
@@ -875,6 +878,7 @@ private fun ChannelBottomBank(
             VerticalFader(
                 value = channel.fader,
                 onValueChange = onFaderChange,
+                modifier = Modifier.weight(1f),
                 accentColor = accentColor,
                 feedbackLabel = "${channel.shortTitle} FADER",
                 testTag = "ch${channel.id}_fader"
